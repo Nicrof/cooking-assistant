@@ -153,7 +153,8 @@ const DEFAULTS = {
   onlyQuick: false,
   tab: 'products',
   aiRecipes: [],
-  myRecipes: []
+  myRecipes: [],
+  myRecipesRemoved: []
 };
 
 function freshState() {
@@ -213,6 +214,7 @@ function cleanMyRecipes(v) {
     }).map(function (s) { return s.trim().slice(0, 600); }) : [];
     const cat = x.cat.trim().slice(0, 30);
     const time = Number(x.time) > 0 ? Math.min(600, Math.round(Number(x.time))) : 0;
+    const created = Number(x.createdAt) || 0;
     seen[id] = 1;
     out.push({
       id: id,
@@ -226,10 +228,82 @@ function cleanMyRecipes(v) {
       ing: ing,
       steps: steps,
       mine: true,
-      createdAt: Number(x.createdAt) || 0
+      createdAt: created,
+      updatedAt: Number(x.updatedAt) || created
     });
   });
   return out.slice(0, 200);
+}
+
+/* Надгробия удалённых рецептов: чтобы удаление доехало до других устройств/участников семьи */
+function cleanRecipeTombstones(v) {
+  if (!Array.isArray(v)) return [];
+  const map = {};
+  v.forEach(function (t) {
+    if (!t || typeof t.id !== 'string' || !t.id.trim()) return;
+    const id = t.id.trim().slice(0, 70);
+    const at = Number(t.at) || 0;
+    if (!map[id] || map[id] < at) map[id] = at;
+  });
+  return Object.keys(map).map(function (id) { return { id: id, at: map[id] }; })
+    .sort(function (a, b) { return b.at - a.at; })
+    .slice(0, 300);
+}
+
+/* Объединение рецептов (локальных и облачных): по id, свежая версия побеждает,
+   удалённые (по надгробиям) не возвращаются. Так два человека могут добавлять
+   рецепты одновременно, и никто ничего не затрёт. */
+function mergeMyRecipes(localList, remoteList, localRemoved, remoteRemoved) {
+  const removed = {};
+  function addTombs(arr) {
+    (arr || []).forEach(function (t) {
+      if (!t || typeof t.id !== 'string') return;
+      const at = Number(t.at) || 0;
+      if (!removed[t.id] || removed[t.id] < at) removed[t.id] = at;
+    });
+  }
+  addTombs(localRemoved);
+  addTombs(remoteRemoved);
+
+  const map = {};
+  function addList(arr) {
+    (arr || []).forEach(function (r) {
+      if (!r || typeof r.id !== 'string') return;
+      const prev = map[r.id];
+      const u = Number(r.updatedAt) || Number(r.createdAt) || 0;
+      const pu = prev ? (Number(prev.updatedAt) || Number(prev.createdAt) || 0) : -1;
+      if (!prev || u > pu) map[r.id] = r;
+    });
+  }
+  addList(localList);
+  addList(remoteList);
+
+  const list = [];
+  Object.keys(map).forEach(function (id) {
+    const r = map[id];
+    const u = Number(r.updatedAt) || Number(r.createdAt) || 0;
+    if (removed[id] != null && removed[id] >= u) return;
+    list.push(r);
+  });
+  list.sort(function (a, b) {
+    return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0) || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+  });
+  const tombs = Object.keys(removed).map(function (id) { return { id: id, at: removed[id] }; })
+    .sort(function (a, b) { return b.at - a.at; })
+    .slice(0, 300);
+  return { list: list.slice(0, 200), removed: tombs };
+}
+
+function mergeMyRecipesInto(target, remoteList, remoteRemoved) {
+  if (!target) return;
+  const m = mergeMyRecipes(
+    target.myRecipes || [],
+    cleanMyRecipes(remoteList),
+    target.myRecipesRemoved || [],
+    cleanRecipeTombstones(remoteRemoved)
+  );
+  target.myRecipes = m.list;
+  target.myRecipesRemoved = m.removed;
 }
 
 /* Мета-строка блюда: время/порции/калории показываем только если они есть */
@@ -292,6 +366,7 @@ function sanitizeState(s) {
   if (!Array.isArray(out.aiRecipes)) out.aiRecipes = [];
   out.aiRecipes = out.aiRecipes.filter(okAIRecord);
   out.myRecipes = cleanMyRecipes(out.myRecipes);
+  out.myRecipesRemoved = cleanRecipeTombstones(out.myRecipesRemoved);
   out.onlyQuick = !!out.onlyQuick;
   return out;
 }
@@ -313,11 +388,11 @@ const SPACE_KEY = 'recipeApp.space.v1';
 const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
-const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'shopExtra', 'shopBought'];
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'shopExtra', 'shopBought'];
 /* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
 const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
 const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
-const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'favorites', 'shopExtra', 'shopBought'];
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'favorites', 'shopExtra', 'shopBought'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -1391,7 +1466,8 @@ function applyRemoteKey(k, v, st) {
   st = st || state;
   if (k === 'plan') st.plan = normalizePlan(v);
   else if (k === 'aiRecipes') st.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
-  else if (k === 'myRecipes') st.myRecipes = cleanMyRecipes(v);
+  else if (k === 'myRecipes') mergeMyRecipesInto(st, v, []);
+  else if (k === 'myRecipesRemoved') mergeMyRecipesInto(st, [], v);
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') st[k] = Array.isArray(v) ? v.slice() : [];
   else if (k === 'shopBought') st.shopBought = cleanShopBought(v);
   else if (k === 'checked') st.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
@@ -1427,6 +1503,21 @@ async function syncFamily(opt) {
     /* 1. Отправляем свои изменения (только изменившиеся разделы) */
     if (myFam.dirty.length) {
       const keys = myFam.dirty.slice();
+      /* Мои рецепты: перед отправкой подтягиваем облачные и объединяем по id,
+         чтобы одновременное добавление рецептов разными участниками ничего не затирало */
+      if (keys.indexOf('myRecipes') !== -1 || keys.indexOf('myRecipesRemoved') !== -1) {
+        try {
+          const rL = await famRequest('/rest/v1/family_state?family_id=eq.' + encodeURIComponent(fid) + '&key=eq.myRecipes&select=key,value,updated_at');
+          const rT = await famRequest('/rest/v1/family_state?family_id=eq.' + encodeURIComponent(fid) + '&key=eq.myRecipesRemoved&select=key,value,updated_at');
+          const lRows = rL.ok ? await rL.json() : [];
+          const tRows = rT.ok ? await rT.json() : [];
+          const remoteList = (Array.isArray(lRows) && lRows[0]) ? lRows[0].value : [];
+          const remoteRem = (Array.isArray(tRows) && tRows[0]) ? tRows[0].value : [];
+          mergeMyRecipesInto(state, remoteList, remoteRem);
+        } catch (e) { /* если не вышло — отправим как есть */ }
+        if (keys.indexOf('myRecipes') === -1) keys.push('myRecipes');
+        if (keys.indexOf('myRecipesRemoved') === -1) keys.push('myRecipesRemoved');
+      }
       const nowIso = new Date().toISOString();
       const sigs = {};
       const rows = keys.map(function (k) {
@@ -1463,6 +1554,8 @@ async function syncFamily(opt) {
     if (!res2.ok) throw await sbErrFrom(res2, 'Не удалось получить семейные данные.');
     const rows2 = await res2.json();
     if (space !== 'family' || fam !== myFam) return;
+    const remoteMap = {};
+    (Array.isArray(rows2) ? rows2 : []).forEach(function (row) { remoteMap[row.key] = row.value; });
     (Array.isArray(rows2) ? rows2 : []).forEach(function (row) {
       if (SYNC_KEYS.indexOf(row.key) === -1) return;
       if (myFam.dirty.indexOf(row.key) !== -1) return;
@@ -1472,7 +1565,15 @@ async function syncFamily(opt) {
       myFam.snap[row.key] = JSON.stringify(state[row.key]);
       changed = true;
     });
-    if (changed) persistFamily();
+    /* Мои рецепты объединяются: если локально есть то, чего нет в облаке
+       (например, рецепт добавили одновременно с другим участником) — отправим объединённый набор */
+    const mListSig = JSON.stringify(state.myRecipes || []);
+    const rListSig = JSON.stringify(cleanMyRecipes(remoteMap.myRecipes || []));
+    if (mListSig !== rListSig && myFam.dirty.indexOf('myRecipes') === -1) myFam.dirty.push('myRecipes');
+    const mRemSig = JSON.stringify(state.myRecipesRemoved || []);
+    const rRemSig = JSON.stringify(cleanRecipeTombstones(remoteMap.myRecipesRemoved || []));
+    if (mRemSig !== rRemSig && myFam.dirty.indexOf('myRecipesRemoved') === -1) myFam.dirty.push('myRecipesRemoved');
+    persistFamily();
 
     /* 3. Список участников */
     const res3 = await famRequest('/rest/v1/family_members?family_id=eq.' + encodeURIComponent(fid) + '&select=user_id,name,joined_at&order=joined_at.asc');
@@ -1629,7 +1730,8 @@ function markUserDirty() {
 function applyPersonalKey(k, v) {
   if (k === 'plan') myState.plan = normalizePlan(v);
   else if (k === 'aiRecipes') myState.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
-  else if (k === 'myRecipes') myState.myRecipes = cleanMyRecipes(v);
+  else if (k === 'myRecipes') mergeMyRecipesInto(myState, v, []);
+  else if (k === 'myRecipesRemoved') mergeMyRecipesInto(myState, [], v);
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'favorites' || k === 'shopExtra') {
     myState[k] = Array.isArray(v) ? v.slice() : [];
   } else if (k === 'shopBought') {
@@ -1789,6 +1891,20 @@ async function syncUser(opt) {
     /* 1. Отправляем изменённые разделы в аккаунт */
     if (userCloud.dirty.length) {
       const keys = userCloud.dirty.slice();
+      /* Мои рецепты объединяем с облачными перед отправкой (как и в семье) */
+      if (keys.indexOf('myRecipes') !== -1 || keys.indexOf('myRecipesRemoved') !== -1) {
+        try {
+          const rL = await userRequest('/rest/v1/user_state?user_id=eq.' + encodeURIComponent(mySess.user_id) + '&key=eq.myRecipes&select=key,value,updated_at');
+          const rT = await userRequest('/rest/v1/user_state?user_id=eq.' + encodeURIComponent(mySess.user_id) + '&key=eq.myRecipesRemoved&select=key,value,updated_at');
+          const lRows = rL.ok ? await rL.json() : [];
+          const tRows = rT.ok ? await rT.json() : [];
+          const remoteList = (Array.isArray(lRows) && lRows[0]) ? lRows[0].value : [];
+          const remoteRem = (Array.isArray(tRows) && tRows[0]) ? tRows[0].value : [];
+          mergeMyRecipesInto(myState, remoteList, remoteRem);
+        } catch (e) { /* если не вышло — отправим как есть */ }
+        if (keys.indexOf('myRecipes') === -1) keys.push('myRecipes');
+        if (keys.indexOf('myRecipesRemoved') === -1) keys.push('myRecipesRemoved');
+      }
       const nowIso = new Date().toISOString();
       const sigs = {};
       const rows = keys.map(function (k) {
@@ -1822,6 +1938,8 @@ async function syncUser(opt) {
     const rows2 = await res2.json();
     if (!isUserLoggedIn() || userSession !== mySess) return;
     let changed = false;
+    const remoteUMap = {};
+    (Array.isArray(rows2) ? rows2 : []).forEach(function (row) { remoteUMap[row.key] = row.value; });
     (Array.isArray(rows2) ? rows2 : []).forEach(function (row) {
       if (PERSONAL_SYNC_KEYS.indexOf(row.key) === -1) return;
       if (userCloud.dirty.indexOf(row.key) !== -1) return;
@@ -1831,13 +1949,22 @@ async function syncUser(opt) {
       userCloud.snap[row.key] = JSON.stringify(myState[row.key]);
       changed = true;
     });
-    if (changed) {
+    /* Мои рецепты: если после объединения локальный набор разошёлся с облачным — отправим его */
+    const umListSig = JSON.stringify(myState.myRecipes || []);
+    const urListSig = JSON.stringify(cleanMyRecipes(remoteUMap.myRecipes || []));
+    if (umListSig !== urListSig && userCloud.dirty.indexOf('myRecipes') === -1) userCloud.dirty.push('myRecipes');
+    const umRemSig = JSON.stringify(myState.myRecipesRemoved || []);
+    const urRemSig = JSON.stringify(cleanRecipeTombstones(remoteUMap.myRecipesRemoved || []));
+    if (umRemSig !== urRemSig && userCloud.dirty.indexOf('myRecipesRemoved') === -1) userCloud.dirty.push('myRecipesRemoved');
+    if (changed || userCloud.dirty.length) {
       persistUserCloud();
-      try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
-      if (space === 'my') {
-        if (picker) prunePickerAI();
-        render();
-        if (picker) renderPicker();
+      if (changed) {
+        try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
+        if (space === 'my') {
+          if (picker) prunePickerAI();
+          render();
+          if (picker) renderPicker();
+        }
       }
     }
     userSyncError = '';
@@ -1898,6 +2025,12 @@ async function afterUserAuth() {
         applyPersonalKey(k, row.value);
         userCloud.base[k] = row.updated_at;
         userCloud.snap[k] = JSON.stringify(myState[k]);
+        if (k === 'myRecipes' || k === 'myRecipesRemoved') {
+          const remoteClean = k === 'myRecipes' ? cleanMyRecipes(row.value) : cleanRecipeTombstones(row.value);
+          if (JSON.stringify(myState[k]) !== JSON.stringify(remoteClean) && userCloud.dirty.indexOf(k) === -1) {
+            userCloud.dirty.push(k);
+          }
+        }
       } else {
         userCloud.dirty.push(k);
       }
@@ -3818,7 +3951,8 @@ function saveMyRecipeForm() {
       meals: ['завтрак', 'обед', 'ужин'],
       ing: ing,
       steps: steps,
-      mine: true
+      mine: true,
+      updatedAt: Date.now()
     });
     closeModal();
     save();
@@ -3839,7 +3973,8 @@ function saveMyRecipeForm() {
     ing: ing,
     steps: steps,
     mine: true,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    updatedAt: Date.now()
   };
   if (!Array.isArray(state.myRecipes)) state.myRecipes = [];
   state.myRecipes.unshift(recipe);
@@ -3872,6 +4007,8 @@ function removeMyRecipe(id) {
   const before = (state.myRecipes || []).length;
   state.myRecipes = (state.myRecipes || []).filter(function (r) { return r.id !== id; });
   if (state.myRecipes.length === before) { closeModal(); return; }
+  /* надгробие, чтобы удаление применилось и у других участников/устройств */
+  state.myRecipesRemoved = cleanRecipeTombstones((state.myRecipesRemoved || []).concat([{ id: id, at: Date.now() }]));
   cleanPlan();
   closeModal();
   save();
