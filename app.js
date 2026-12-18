@@ -149,6 +149,7 @@ const DEFAULTS = {
   dislikes: [],
   checked: {},
   shopExtra: [],
+  shopBought: [],
   onlyQuick: false,
   tab: 'products',
   aiRecipes: []
@@ -176,6 +177,29 @@ function okAIRecord(r) {
     Array.isArray(r.ing) && r.ing.length && Array.isArray(r.steps) && r.steps.length);
 }
 
+/* Купленные продукты, которые остаются в списке покупок зачёркнутыми до ручного удаления */
+function cleanShopBought(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  const seen = {};
+  v.forEach(function (x) {
+    if (!x || typeof x.name !== 'string' || !x.name.trim()) return;
+    const name = x.name.trim().slice(0, 80);
+    const c = canon(name);
+    if (seen[c]) return;
+    seen[c] = 1;
+    out.push({
+      name: name,
+      cat: typeof x.cat === 'string' && x.cat ? x.cat : catOf(name),
+      qty: typeof x.qty === 'string' ? x.qty : '',
+      manual: !!x.manual,
+      manualOnly: !!x.manualOnly,
+      addedToProducts: !!x.addedToProducts
+    });
+  });
+  return out;
+}
+
 function sanitizeState(s) {
   if (!s || typeof s !== 'object') s = {};
   const out = Object.assign(freshState(), s);
@@ -186,6 +210,7 @@ function sanitizeState(s) {
   out.shopExtra = Array.isArray(out.shopExtra)
     ? out.shopExtra.filter(function (x) { return typeof x === 'string' && x.trim(); })
     : [];
+  out.shopBought = cleanShopBought(out.shopBought);
   if (!out.checked || typeof out.checked !== 'object' || Array.isArray(out.checked)) out.checked = {};
   /* Старые отметки «куплено» переносим в продукты (в наличие) */
   const legacyBought = Object.keys(out.checked).filter(function (k) { return !!out.checked[k]; });
@@ -222,11 +247,11 @@ const SPACE_KEY = 'recipeApp.space.v1';
 const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
-const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'shopExtra'];
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'shopExtra', 'shopBought'];
 /* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
 const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
 const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
-const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'favorites', 'shopExtra'];
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'favorites', 'shopExtra', 'shopBought'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -526,11 +551,11 @@ function shopItems() {
   return shopItemsFor(filledIds());
 }
 
-/* Полный список покупок: недостающее из меню + то, что добавлено вручную */
+/* Полный список покупок: недостающее из меню + добавленное вручную + купленное (зачёркнутое) */
 function allShopItems() {
   const map = {};
   shopItems().forEach(function (it) {
-    map[canon(it.name)] = { name: it.name, cat: it.cat, qty: it.qty, manual: false, manualOnly: false };
+    map[canon(it.name)] = { name: it.name, cat: it.cat, qty: it.qty, manual: false, manualOnly: false, bought: false, addedToProducts: false };
   });
   (state.shopExtra || []).forEach(function (raw) {
     const name = String(raw || '').trim();
@@ -539,15 +564,78 @@ function allShopItems() {
     if (map[c]) {
       map[c].manual = true;
     } else {
-      map[c] = { name: name, cat: catOf(name), qty: '', manual: true, manualOnly: true };
+      map[c] = { name: name, cat: catOf(name), qty: '', manual: true, manualOnly: true, bought: false, addedToProducts: false };
     }
   });
+  /* Купленное: показываем зачёркнутым, пока пользователь сам не удалит из списка */
+  const reactivated = {};
+  (state.shopBought || []).forEach(function (b) {
+    if (!b || typeof b.name !== 'string') return;
+    const name = b.name.trim();
+    if (!name) return;
+    const c = canon(name);
+    if (map[c]) { reactivated[c] = 1; return; } /* продукт снова нужен — строка активна */
+    map[c] = {
+      name: name,
+      cat: b.cat || catOf(name),
+      qty: b.qty || '',
+      manual: !!b.manual,
+      manualOnly: !!b.manualOnly,
+      bought: true,
+      addedToProducts: !!b.addedToProducts
+    };
+  });
+  if (Object.keys(reactivated).length) {
+    state.shopBought = (state.shopBought || []).filter(function (b) { return !reactivated[canon(b.name)]; });
+  }
   return Object.keys(map).map(function (k) { return map[k]; })
     .sort(function (a, b) {
       const ca = CAT_ORDER.indexOf(a.cat), cb = CAT_ORDER.indexOf(b.cat);
       if (ca !== cb) return ca - cb;
       return (a.manualOnly ? 1 : 0) - (b.manualOnly ? 1 : 0);
     });
+}
+
+/* Отметить купленным: продукт попадает в «Продукты» → «В наличии», а в списке покупок остаётся зачёркнутым */
+function markShopBought(name, info) {
+  const n = String(name || '').trim();
+  if (!n) return false;
+  const c = canon(n);
+  if (!Array.isArray(state.shopBought)) state.shopBought = [];
+  if (!Array.isArray(state.shopExtra)) state.shopExtra = [];
+  const existing = allShopItems().filter(function (x) { return canon(x.name) === c; })[0];
+  const src = info || existing || {};
+  const wasInProducts = state.products.some(function (p) { return canon(p) === c; });
+  let changed = false;
+  if (state.excluded.some(function (x) { return canon(x) === c; })) {
+    state.excluded = state.excluded.filter(function (x) { return canon(x) !== c; });
+    changed = true;
+  }
+  if (!wasInProducts) {
+    state.products.push(n);
+    changed = true;
+  }
+  const manualOnly = !!(src.manualOnly || (existing && existing.manualOnly));
+  const wasManual = !!(src.manualOnly || src.manual || (existing && (existing.manualOnly || existing.manual)));
+  const beforeExtra = state.shopExtra.length;
+  state.shopExtra = state.shopExtra.filter(function (x) { return canon(x) !== c; });
+  if (state.shopExtra.length !== beforeExtra) changed = true;
+  const beforeBought = state.shopBought.length;
+  state.shopBought = state.shopBought.filter(function (x) { return canon(x.name) !== c; });
+  if (state.shopBought.length !== beforeBought) changed = true;
+  if (existing || info) {
+    state.shopBought.push({
+      name: src.name || n,
+      cat: src.cat || catOf(n),
+      qty: typeof src.qty === 'string' ? src.qty : '',
+      manual: wasManual,
+      manualOnly: manualOnly,
+      addedToProducts: !wasInProducts
+    });
+    changed = true;
+  }
+  if (state.checked && state.checked[c]) { delete state.checked[c]; changed = true; }
+  return changed;
 }
 
 function addShopExtra(name) {
@@ -560,17 +648,19 @@ function addShopExtra(name) {
     return;
   }
   state.shopExtra.push(n);
-  delete state.checked[c];
+  state.shopBought = (state.shopBought || []).filter(function (x) { return canon(x.name) !== c; });
+  if (state.checked) delete state.checked[c];
   save();
   render();
   toast('Добавлено в список покупок');
 }
 
-function removeShopExtra(name) {
+/* Удалить строку из списка покупок (купленное при этом остаётся в «Продуктах») */
+function removeShopItem(name) {
   const c = canon(name);
   state.shopExtra = (state.shopExtra || []).filter(function (x) { return canon(x) !== c; });
-  const stillInMenu = shopItems().some(function (it) { return canon(it.name) === c; });
-  if (!stillInMenu) delete state.checked[c];
+  state.shopBought = (state.shopBought || []).filter(function (x) { return canon(x.name) !== c; });
+  if (state.checked) delete state.checked[c];
   save();
   render();
   toast('Удалено из списка покупок');
@@ -1147,6 +1237,7 @@ function applyRemoteKey(k, v) {
   if (k === 'plan') state.plan = normalizePlan(v);
   else if (k === 'aiRecipes') state.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') state[k] = Array.isArray(v) ? v.slice() : [];
+  else if (k === 'shopBought') state.shopBought = cleanShopBought(v);
   else if (k === 'checked') state.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
 }
 
@@ -1363,6 +1454,8 @@ function applyPersonalKey(k, v) {
   else if (k === 'aiRecipes') myState.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'favorites' || k === 'shopExtra') {
     myState[k] = Array.isArray(v) ? v.slice() : [];
+  } else if (k === 'shopBought') {
+    myState.shopBought = cleanShopBought(v);
   } else if (k === 'checked') {
     myState.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
   }
@@ -2451,29 +2544,9 @@ function removeProduct(name) {
   render();
 }
 
-/* Отметить продукт из списка «докупить на день» купленным: сразу в наличие */
+/* Отметить продукт из списка «докупить на день» купленным: сразу в наличие и зачёркнутым в «Покупках» */
 function buyProduct(name) {
-  const n = String(name || '').trim();
-  if (!n) return;
-  const c = canon(n);
-  let changed = false;
-  if (state.excluded.some(function (x) { return canon(x) === c; })) {
-    state.excluded = state.excluded.filter(function (x) { return canon(x) !== c; });
-    changed = true;
-  }
-  if (!state.products.some(function (x) { return canon(x) === c; })) {
-    state.products.push(n);
-    changed = true;
-  }
-  if (Array.isArray(state.shopExtra)) {
-    const beforeLen = state.shopExtra.length;
-    state.shopExtra = state.shopExtra.filter(function (x) { return canon(x) !== c; });
-    if (state.shopExtra.length !== beforeLen) changed = true;
-  }
-  if (state.checked && state.checked[c]) {
-    delete state.checked[c];
-    changed = true;
-  }
+  const changed = markShopBought(name);
   if (!changed) return;
   save();
   render();
@@ -2583,18 +2656,30 @@ function removeFromPlan(id) {
   toast('Убрано из меню');
 }
 
-/* Отметка «куплено» в списке покупок: продукт переходит в «Продукты» (в наличие) */
-function toggleCheck(key) {
+/* Клик по строке в «Покупках»: купленное зачёркивается и попадает в «Продукты» -> «В наличии»;
+   повторный клик по зачёркнутому возвращает продукт в список активным */
+function toggleShopItem(key) {
   const c = canon(key);
-  if (state.checked && state.checked[c]) {
-    delete state.checked[c];
+  const item = allShopItems().filter(function (x) { return canon(x.name) === c; })[0];
+  if (!item) return;
+  if (!item.bought) {
+    if (!markShopBought(item.name, item)) return;
     save();
     render();
+    toast('Куплено · добавлено в «Продукты»');
     return;
   }
-  const items = allShopItems();
-  const item = items.filter(function (x) { return canon(x.name) === c; })[0];
-  buyProduct(item ? item.name : key);
+  state.shopBought = (state.shopBought || []).filter(function (x) { return canon(x.name) !== c; });
+  if (item.manualOnly) {
+    if (!Array.isArray(state.shopExtra)) state.shopExtra = [];
+    if (!state.shopExtra.some(function (x) { return canon(x) === c; })) state.shopExtra.push(item.name);
+  }
+  if (item.addedToProducts) {
+    state.products = state.products.filter(function (p) { return canon(p) !== c; });
+  }
+  save();
+  render();
+  toast('Возвращено в список покупок');
 }
 
 function setTab(tab) {
@@ -2849,12 +2934,32 @@ function viewPlan() {
   return html;
 }
 
+function shopRowHtml(i) {
+  const key = canon(i.name);
+  const canDel = i.bought || i.manual || i.manualOnly;
+  return '<div class="shop-line">' +
+    '<button class="shop-item' + (i.bought ? ' done' : '') + '" data-action="shopToggle" data-key="' + esc(key) + '" title="' +
+    (i.bought ? 'Вернуть в список покупок' : 'Куплено — добавить в наличие') + '">' +
+    '<span class="checkbox">' + (i.bought ? '✓' : '') + '</span>' +
+    '<span class="shop-name">' + esc(i.name) + '</span>' +
+    '<span class="shop-qty">' + esc(i.qty || (i.manualOnly ? 'вручную' : '')) + '</span>' +
+    '</button>' +
+    (canDel
+      ? '<button class="shop-del" data-action="removeShopItem" data-name="' + esc(i.name) + '" aria-label="Удалить из списка покупок" title="Удалить">×</button>'
+      : '') +
+    '</div>';
+}
+
 function viewShop() {
   const items = allShopItems();
+  const active = items.filter(function (i) { return !i.bought; });
+  const bought = items.filter(function (i) { return i.bought; });
 
   let html = '<section class="hero small"><h1>Список покупок</h1><p>' +
     (items.length
-      ? 'Осталось купить: ' + items.length + ' · отметьте купленное — оно появится в «Продуктах»'
+      ? (active.length
+          ? 'Осталось купить: ' + active.length + ' · отметьте купленное — оно появится в «Продуктах»'
+          : 'Всё куплено · удалите ненужное из списка кнопкой ×')
       : 'Продукты из меню и ваши покупки — в одном списке') +
     '</p></section>';
 
@@ -2873,26 +2978,20 @@ function viewShop() {
   }
 
   const groups = {};
-  items.forEach(function (i) { (groups[i.cat] = groups[i.cat] || []).push(i); });
+  active.forEach(function (i) { (groups[i.cat] = groups[i.cat] || []).push(i); });
 
   CAT_ORDER.forEach(function (c) {
     if (!groups[c]) return;
     html += '<div class="section"><div class="cat-label">' + c + '</div>';
-    groups[c].forEach(function (i) {
-      const key = canon(i.name);
-      html += '<div class="shop-line">' +
-        '<button class="shop-item" data-action="check" data-key="' + esc(key) + '" title="Куплено — добавить в наличие">' +
-        '<span class="checkbox"></span>' +
-        '<span class="shop-name">' + esc(i.name) + '</span>' +
-        '<span class="shop-qty">' + esc(i.qty || (i.manual ? 'вручную' : '')) + '</span>' +
-        '</button>' +
-        (i.manual
-          ? '<button class="shop-del" data-action="removeShopExtra" data-name="' + esc(i.name) + '" aria-label="Удалить из списка покупок" title="Удалить">×</button>'
-          : '') +
-        '</div>';
-    });
+    groups[c].forEach(function (i) { html += shopRowHtml(i); });
     html += '</div>';
   });
+
+  if (bought.length) {
+    html += '<div class="section shop-bought"><div class="cat-label">Куплено</div>';
+    bought.forEach(function (i) { html += shopRowHtml(i); });
+    html += '</div>';
+  }
 
   return html;
 }
@@ -3315,10 +3414,10 @@ document.addEventListener('click', function (e) {
       const pb = document.querySelector('#picker .picker-body');
       if (pb) pb.scrollTop = 0;
     }
-  } else if (a === 'check') {
-    toggleCheck(el.dataset.key);
-  } else if (a === 'removeShopExtra') {
-    removeShopExtra(el.dataset.name);
+  } else if (a === 'shopToggle') {
+    toggleShopItem(el.dataset.key);
+  } else if (a === 'removeShopItem') {
+    removeShopItem(el.dataset.name);
   } else if (a === 'aiGenerate') {
     runAI();
   } else if (a === 'aiSettings') {
