@@ -447,9 +447,9 @@ function cleanPlan() {
   });
 }
 
-function shopItems() {
+function shopItemsFor(ids) {
   const map = {};
-  filledIds().forEach(function (id) {
+  (ids || []).forEach(function (id) {
     const r = byId(id);
     if (!r) return;
     info(r).missing.forEach(function (i) {
@@ -461,6 +461,10 @@ function shopItems() {
   return Object.keys(map)
     .map(function (k) { return { name: map[k].name, cat: map[k].cat, qty: map[k].qtys.join(' · ') }; })
     .sort(function (a, b) { return CAT_ORDER.indexOf(a.cat) - CAT_ORDER.indexOf(b.cat); });
+}
+
+function shopItems() {
+  return shopItemsFor(filledIds());
 }
 
 /* ---------- ИИ-помощник: «✨ Придумай ещё» ---------- */
@@ -1892,8 +1896,10 @@ function viewPlan() {
   html += '<div class="days">';
   state.plan.forEach(function (day, i) {
     html += '<div class="day"><div class="day-label">' + esc(dayName(i)) + '</div>';
+    const dayIds = [];
     MEAL_SLOTS.forEach(function (m) {
       const ids = sortIdsByCourse(slotIds(i, m.key));
+      ids.forEach(function (id) { dayIds.push(id); });
       html += '<div class="meal-label">' + m.label +
         (ids.length > 1 ? '<span class="meal-count">' + ids.length + '</span>' : '') + '</div>';
       if (ids.length) {
@@ -1916,6 +1922,20 @@ function viewPlan() {
         html += slotButton(i, m);
       }
     });
+
+    const dayShop = shopItemsFor(dayIds);
+    if (dayShop.length) {
+      html += '<div class="day-shop">' +
+        '<div class="day-shop-head">' + uiIcon('shop', 'day-shop-ico') +
+        '<span>Докупить на этот день</span></div>' +
+        '<div class="day-shop-list">' +
+        dayShop.map(function (it) {
+          return '<span class="day-shop-item"><b>' + esc(it.name) + '</b>' +
+            (it.qty ? '<em>' + esc(it.qty) + '</em>' : '') + '</span>';
+        }).join('') +
+        '</div></div>';
+    }
+
     html += '</div>';
   });
   html += '</div>';
