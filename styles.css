@@ -94,6 +94,7 @@
 }
 
 html, body {
+  height: 100%;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -109,6 +110,9 @@ body {
     radial-gradient(920px 540px at 10% -12%, rgba(var(--accent-2-rgb), .11), transparent 62%),
     radial-gradient(780px 480px at 108% 0%, rgba(var(--accent-rgb), .11), transparent 58%),
     var(--bg-deep);
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
@@ -117,61 +121,45 @@ button { font-family: inherit; }
 
 /* ---------- корпус приложения ---------- */
 
-/* Корпус сам прибит к краям экрана (position: fixed + inset), а не через height:100%:
-   так он занимает всю доступную высоту, а нижняя панель всегда прижата к низу.
-   Для PWA с главного экрана iPhone высота задаётся через 100vh (см. ниже). */
+/* В обычном браузере — обычная раскладка на высоту видимой области (dvh):
+   так Safari/Chrome сами подстраивают низ под свою панель инструментов. */
 .app {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  margin: 0 auto;
   width: 100%;
   max-width: 440px;
-  height: auto;
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: linear-gradient(180deg, var(--app-top) 0%, var(--app-mid) 42%, var(--app-bottom) 100%);
+  position: relative;
   overflow: hidden;
 }
 
 @media (min-width: 560px) {
+  body { padding: 20px; }
   .app {
-    top: 20px;
-    bottom: 20px;
-    height: auto;
+    height: calc(100dvh - 40px);
     border-radius: 34px;
     border: 1px solid var(--line);
     box-shadow: 0 40px 90px rgba(var(--shadow-rgb), .45), inset 0 1px 0 rgba(var(--tint-rgb), .04);
   }
 }
 
-/* iOS PWA с главного экрана (black-translucent + viewport-fit=cover):
-   innerHeight/100%/dvh там меньше реального экрана на высоту «чёлки»,
-   и снизу остаётся пустая полоса. 100vh в standalone-режиме даёт полную высоту экрана. */
-@media (display-mode: standalone), (display-mode: fullscreen) {
-  html, body { height: 100vh; }
-  /* если iOS 26 всё же не даёт контенту дотянуться до низа, полоса красится
-     в цвет нижней панели (смешение chrome 70% с фоном приложения) */
-  html { background: var(--bottom-fill); }
-  .app {
-    top: 0;
-    bottom: 0;
-    height: 100vh;
-    border-radius: 0;
-    border: 0;
-    box-shadow: none;
-  }
-}
-
-/* То же самое по классу .pwa (ставится в index.html по navigator.standalone /
-   display-mode) — на случай, если медиазапрос display-mode на устройстве не срабатывает */
+/* iOS PWA с главного экрана (класс .pwa ставится в index.html по navigator.standalone /
+   display-mode): там innerHeight/100%/dvh меньше физического экрана на высоту «чёлки»,
+   поэтому корпус растягиваем на 100vh и прибиваем к краям экрана.
+   Если iOS 26 всё же не даёт контенту дотянуться до низа, полоса снизу красится
+   в цвет нижней панели (смешение chrome 70% с фоном приложения). */
 html.pwa, html.pwa body { height: 100vh; }
 html.pwa { background: var(--bottom-fill); }
+html.pwa body { display: block; padding: 0; }
 html.pwa .app {
+  position: fixed;
   top: 0;
   bottom: 0;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   height: 100vh;
   border-radius: 0;
   border: 0;
