@@ -217,7 +217,8 @@ button { font-family: inherit; }
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 4px 16px 28px;
+  /* снизу контент уходит под полупрозрачную панель вкладок, поэтому оставляем запас */
+  padding: 4px 16px calc(96px + env(safe-area-inset-bottom));
   scrollbar-width: none;
 }
 .screen::-webkit-scrollbar { display: none; }
@@ -920,8 +921,10 @@ button { font-family: inherit; }
 /* ---------- таббар ---------- */
 
 .tabbar {
-  flex: 0 0 auto;
-  position: relative;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 5;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -978,7 +981,7 @@ button { font-family: inherit; }
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 88px;
+  bottom: calc(96px + env(safe-area-inset-bottom));
   transform: translate(-50%, 10px);
   z-index: 80;
   max-width: 320px;
