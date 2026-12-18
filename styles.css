@@ -37,6 +37,7 @@
   --chrome-rgb: 247, 239, 227;
   --sheet-top: #fffaf2;
   --sheet-bottom: #f4e9da;
+  --bottom-fill: #f3e9da;
   --toast-bg: #4a3223;
   --toast-text: #fff6ea;
   --scrim: rgba(43, 28, 18, .46);
@@ -81,6 +82,7 @@
   --chrome-rgb: 20, 14, 10;
   --sheet-top: #261b15;
   --sheet-bottom: #18110c;
+  --bottom-fill: #150f0a;
   --toast-bg: #f0dfc8;
   --toast-text: #2b1b11;
   --scrim: rgba(0, 0, 0, .58);
@@ -149,6 +151,10 @@ button { font-family: inherit; }
    innerHeight/100%/dvh там меньше реального экрана на высоту «чёлки»,
    и снизу остаётся пустая полоса. 100vh в standalone-режиме даёт полную высоту экрана. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body { height: 100vh; }
+  /* если iOS 26 всё же не даёт контенту дотянуться до низа, полоса красится
+     в цвет нижней панели (смешение chrome 70% с фоном приложения) */
+  html { background: var(--bottom-fill); }
   .app {
     top: 0;
     bottom: 0;
