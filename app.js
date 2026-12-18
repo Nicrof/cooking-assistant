@@ -207,6 +207,10 @@ const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
 const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes'];
+/* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
+const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
+const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'favorites'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -226,6 +230,10 @@ let picker = null;
 let modalSeq = 0;
 let aiAbort = null;
 let pendingAIGenerate = false;
+let accountMode = 'login';
+let accountError = '';
+let accountBusy = false;
+let accountDraft = { email: '', pass: '' };
 
 /* ---------- тема оформления: светлая (бежевая) / тёмная (коричневая) ---------- */
 const THEME_KEY = 'recipeApp.theme.v1';
@@ -251,6 +259,16 @@ function toggleTheme() {
 
 /* синхронизация семьи */
 let session = loadSession();
+
+/* личный аккаунт: сессия и облачная синхронизация */
+let userSession = loadUserSession();
+let userCloud = loadUserCloud();
+let userAuthPromise = null;
+let userSyncBusy = false;
+let userSyncTimer = null;
+let userSyncInterval = null;
+let userSyncError = '';
+
 let authPromise = null;
 let syncBusy = false;
 let syncSoonTimer = null;
@@ -273,6 +291,11 @@ function save() {
     } else {
       myState = state;
       localStorage.setItem(LS_KEY, JSON.stringify(state));
+      if (isUserLoggedIn()) {
+        markUserDirty();
+        persistUserCloud();
+        scheduleUserSync(600);
+      }
     }
   } catch (e) {}
 }
@@ -1194,7 +1217,563 @@ function switchSpace(target) {
   if (space === 'family' && fam && fam.info) {
     startFamilySync();
     syncFamily({ manual: true });
+  } else if (space === 'my' && isUserLoggedIn()) {
+    startUserSync();
+    syncUser({ manual: true });
   }
+}
+
+/* ---------- личный аккаунт: регистрация, вход и синхронизация «Моего» ---------- */
+
+function loadUserSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(USER_AUTH_KEY) || 'null');
+    if (!s || !s.access_token || !s.user_id || !s.email) return null;
+    return s;
+  } catch (e) { return null; }
+}
+
+function saveUserSession(s) {
+  try {
+    if (s) localStorage.setItem(USER_AUTH_KEY, JSON.stringify(s));
+    else localStorage.removeItem(USER_AUTH_KEY);
+  } catch (e) {}
+}
+
+function isUserLoggedIn() {
+  return !!(userSession && userSession.access_token && userSession.user_id && userSession.email);
+}
+
+function loadUserCloud() {
+  try {
+    const o = JSON.parse(localStorage.getItem(USER_SYNC_KEY) || 'null');
+    if (!o || typeof o !== 'object') return { base: {}, snap: {}, dirty: [] };
+    o.base = (o.base && typeof o.base === 'object') ? o.base : {};
+    o.snap = (o.snap && typeof o.snap === 'object') ? o.snap : {};
+    o.dirty = Array.isArray(o.dirty) ? o.dirty.filter(function (k) { return PERSONAL_SYNC_KEYS.indexOf(k) !== -1; }) : [];
+    return o;
+  } catch (e) {
+    return { base: {}, snap: {}, dirty: [] };
+  }
+}
+
+function persistUserCloud() {
+  try { localStorage.setItem(USER_SYNC_KEY, JSON.stringify(userCloud)); } catch (e) {}
+}
+
+function markUserDirty() {
+  if (!userCloud) return;
+  PERSONAL_SYNC_KEYS.forEach(function (k) {
+    const sig = JSON.stringify(myState[k]);
+    const i = userCloud.dirty.indexOf(k);
+    const changed = userCloud.snap[k] !== sig;
+    if (changed && i === -1) userCloud.dirty.push(k);
+    else if (!changed && i !== -1) userCloud.dirty.splice(i, 1);
+  });
+}
+
+function applyPersonalKey(k, v) {
+  if (k === 'plan') myState.plan = normalizePlan(v);
+  else if (k === 'aiRecipes') myState.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
+  else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'favorites') {
+    myState[k] = Array.isArray(v) ? v.slice() : [];
+  } else if (k === 'checked') {
+    myState.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+  }
+}
+
+function scheduleUserSync(delay) {
+  if (!isUserLoggedIn()) return;
+  if (userSyncTimer) clearTimeout(userSyncTimer);
+  userSyncTimer = setTimeout(function () {
+    userSyncTimer = null;
+    syncUser();
+  }, delay === undefined ? 600 : delay);
+}
+
+function startUserSync() {
+  if (!isUserLoggedIn()) return;
+  if (userSyncInterval) clearInterval(userSyncInterval);
+  userSyncInterval = setInterval(function () {
+    if (isUserLoggedIn() && space === 'my' && !document.hidden && !userSyncBusy) syncUser();
+  }, 8000);
+}
+
+function stopUserSync() {
+  if (userSyncInterval) { clearInterval(userSyncInterval); userSyncInterval = null; }
+  if (userSyncTimer) { clearTimeout(userSyncTimer); userSyncTimer = null; }
+}
+
+function userAuthErr(status, d, mode) {
+  const raw = String((d && (d.error_code || d.code || d.msg || d.message || d.error_description || d.error)) || '');
+  const low = raw.toLowerCase();
+  let msg;
+  if (/invalid login credentials|invalid_grant|invalid credentials/.test(low)) msg = 'Неверный email или пароль.';
+  else if (/already registered|already exists|user_already_exists/.test(low)) msg = 'Аккаунт с таким email уже существует. Нажмите «Войти».';
+  else if (/password.*(short|length|weak)|weak_password/.test(low)) msg = 'Пароль слишком короткий — минимум 6 символов.';
+  else if (/email.*(invalid|format)|validation_failed|unable to validate email/.test(low)) msg = 'Проверьте правильность email.';
+  else if (/email.*not.*confirmed|email_not_confirmed/.test(low)) msg = 'Email не подтверждён. Подтвердите почту или отключите «Confirm email» в Supabase.';
+  else if (/rate limit|too many|over_.*rate/.test(low) || status === 429) msg = 'Слишком много попыток. Попробуйте чуть позже.';
+  else if (status === 422) msg = 'Проверьте email и пароль (минимум 6 символов).';
+  else msg = 'Сервис входа ответил ошибкой (' + status + '). Попробуйте ещё раз.';
+  const e = new Error(raw || ('auth_' + status));
+  e.userMessage = msg;
+  return e;
+}
+
+async function userAuth(force) {
+  if (!userSession) {
+    const e = new Error('no_login');
+    e.userMessage = 'Войдите в аккаунт.';
+    throw e;
+  }
+  if (!force && userSession.expires_at - 60000 > Date.now()) return userSession;
+  if (userAuthPromise) return userAuthPromise;
+  const s0 = userSession;
+
+  const failExpired = function () {
+    userSession = null;
+    saveUserSession(null);
+    stopUserSync();
+    renderSpaceBar();
+    refreshOpenAccountSheet();
+    const e = new Error('session_expired');
+    e.userMessage = 'Сессия входа истекла. Войдите в аккаунт снова.';
+    return e;
+  };
+
+  userAuthPromise = (async function () {
+    if (s0.refresh_token) {
+      let res;
+      try {
+        res = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST',
+          headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: s0.refresh_token })
+        });
+      } catch (e) {
+        const err = new Error('network');
+        err.userMessage = 'Нет связи с облаком. Проверьте интернет.';
+        throw err;
+      }
+      if (res.ok) {
+        const d = await res.json();
+        if (d && d.access_token) {
+          userSession = {
+            access_token: d.access_token,
+            refresh_token: d.refresh_token || s0.refresh_token,
+            expires_at: Date.now() + (Number(d.expires_in) || 3600) * 1000,
+            user_id: (d.user && d.user.id) || s0.user_id,
+            email: (d.user && d.user.email) || s0.email
+          };
+          saveUserSession(userSession);
+          return userSession;
+        }
+      } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+        throw failExpired();
+      }
+    }
+    throw failExpired();
+  })();
+
+  try { return await userAuthPromise; } finally { userAuthPromise = null; }
+}
+
+async function userRequest(path, opts, isRetry) {
+  const s = await userAuth(!!isRetry);
+  let res;
+  try {
+    res = await fetch(SB_URL + path, Object.assign({}, opts || {}, {
+      headers: Object.assign(
+        { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' },
+        (opts && opts.headers) || {}
+      )
+    }));
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет — изменения сохранены на устройстве.';
+    err.cloud = true;
+    throw err;
+  }
+  if (res.status === 401 && !isRetry) {
+    await userAuth(true);
+    return userRequest(path, opts, true);
+  }
+  return res;
+}
+
+async function userErrFrom(res, fallback) {
+  let d = null;
+  try { d = await res.json(); } catch (e) {}
+  const raw = String((d && (d.message || d.error_description || d.hint || d.msg || d.error)) || '');
+  const e = new Error(raw || ('http_' + res.status));
+  if (/could not find the table|does not exist|schema cache/i.test(raw)) {
+    e.userMessage = 'В базе ещё нет таблицы для аккаунта. Выполните SQL-скрипт supabase-user-sync.sql в Supabase.';
+  } else if (/row-level security|permission denied|JWT|not_authenticated/i.test(raw) || res.status === 401 || res.status === 403) {
+    e.userMessage = 'Нет доступа к данным аккаунта. Проверьте SQL-скрипт и войдите снова.';
+  } else {
+    e.userMessage = fallback || ('Облако ответило ошибкой (' + res.status + ').');
+  }
+  e.cloud = true;
+  return e;
+}
+
+async function syncUser(opt) {
+  opt = opt || {};
+  if (!isUserLoggedIn() || userSyncBusy) return;
+  const mySess = userSession;
+  userSyncBusy = true;
+  if (opt.manual) userSyncError = '';
+  refreshOpenAccountSheet();
+
+  try {
+    /* 1. Отправляем изменённые разделы в аккаунт */
+    if (userCloud.dirty.length) {
+      const keys = userCloud.dirty.slice();
+      const nowIso = new Date().toISOString();
+      const sigs = {};
+      const rows = keys.map(function (k) {
+        sigs[k] = JSON.stringify(myState[k]);
+        return { user_id: mySess.user_id, key: k, value: myState[k], updated_at: nowIso };
+      });
+      const res = await userRequest('/rest/v1/user_state?on_conflict=user_id,key', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(rows)
+      });
+      if (!res.ok) throw await userErrFrom(res, 'Не удалось сохранить данные в аккаунт.');
+      const saved = await res.json();
+      if (!isUserLoggedIn() || userSession !== mySess) return;
+      const serverTs = {};
+      (Array.isArray(saved) ? saved : []).forEach(function (row) { serverTs[row.key] = row.updated_at; });
+      keys.forEach(function (k) {
+        if (serverTs[k]) userCloud.base[k] = serverTs[k];
+        if (JSON.stringify(myState[k]) === sigs[k]) {
+          userCloud.snap[k] = sigs[k];
+          const i = userCloud.dirty.indexOf(k);
+          if (i !== -1) userCloud.dirty.splice(i, 1);
+        }
+      });
+      persistUserCloud();
+    }
+
+    /* 2. Забираем изменения, сделанные с других устройств */
+    const res2 = await userRequest('/rest/v1/user_state?user_id=eq.' + encodeURIComponent(mySess.user_id) + '&select=key,value,updated_at');
+    if (!res2.ok) throw await userErrFrom(res2, 'Не удалось загрузить данные аккаунта.');
+    const rows2 = await res2.json();
+    if (!isUserLoggedIn() || userSession !== mySess) return;
+    let changed = false;
+    (Array.isArray(rows2) ? rows2 : []).forEach(function (row) {
+      if (PERSONAL_SYNC_KEYS.indexOf(row.key) === -1) return;
+      if (userCloud.dirty.indexOf(row.key) !== -1) return;
+      if (userCloud.base[row.key] === row.updated_at) return;
+      applyPersonalKey(row.key, row.value);
+      userCloud.base[row.key] = row.updated_at;
+      userCloud.snap[row.key] = JSON.stringify(myState[row.key]);
+      changed = true;
+    });
+    if (changed) {
+      persistUserCloud();
+      try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
+      if (space === 'my') {
+        if (picker) prunePickerAI();
+        render();
+        if (picker) renderPicker();
+      }
+    }
+    userSyncError = '';
+  } catch (e) {
+    if (isUserLoggedIn() && userSession === mySess) {
+      userSyncError = (e && e.userMessage) || 'Нет связи с облаком. Изменения отправятся позже.';
+    }
+  } finally {
+    userSyncBusy = false;
+    refreshOpenAccountSheet();
+    if (isUserLoggedIn() && userCloud.dirty.length && !userSyncError) scheduleUserSync(1000);
+  }
+}
+
+function setUserSessionFromAuth(d, email) {
+  userSession = {
+    access_token: d.access_token,
+    refresh_token: d.refresh_token || '',
+    expires_at: Date.now() + (Number(d.expires_in) || 3600) * 1000,
+    user_id: (d.user && d.user.id) || '',
+    email: (d.user && d.user.email) || email
+  };
+  saveUserSession(userSession);
+}
+
+async function afterUserAuth() {
+  userCloud = { base: {}, snap: {}, dirty: [] };
+  userSyncError = '';
+  let remote = [];
+  try {
+    const res = await userRequest('/rest/v1/user_state?user_id=eq.' + encodeURIComponent(userSession.user_id) + '&select=key,value,updated_at');
+    if (!res.ok) throw await userErrFrom(res, 'Не удалось загрузить данные аккаунта.');
+    remote = await res.json();
+    if (!Array.isArray(remote)) remote = [];
+  } catch (e) {
+    userSyncError = (e && e.userMessage) || 'Не удалось загрузить данные аккаунта.';
+    persistUserCloud();
+    startUserSync();
+    return;
+  }
+
+  const remoteKeys = {};
+  remote.forEach(function (row) {
+    if (row && PERSONAL_SYNC_KEYS.indexOf(row.key) !== -1) remoteKeys[row.key] = row;
+  });
+
+  if (!Object.keys(remoteKeys).length) {
+    /* Аккаунт новый: сохраняем в облако то, что уже собрано на этом устройстве */
+    PERSONAL_SYNC_KEYS.forEach(function (k) { userCloud.dirty.push(k); });
+    persistUserCloud();
+    await syncUser({ manual: true });
+  } else {
+    /* Аккаунт уже с данными: загружаем их на это устройство */
+    PERSONAL_SYNC_KEYS.forEach(function (k) {
+      const row = remoteKeys[k];
+      if (row) {
+        applyPersonalKey(k, row.value);
+        userCloud.base[k] = row.updated_at;
+        userCloud.snap[k] = JSON.stringify(myState[k]);
+      } else {
+        userCloud.dirty.push(k);
+      }
+    });
+    persistUserCloud();
+    try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
+    if (space === 'my') {
+      if (picker) prunePickerAI();
+      render();
+      if (picker) renderPicker();
+    }
+    if (userCloud.dirty.length) await syncUser({ manual: true });
+  }
+  startUserSync();
+}
+
+async function accountRegister(email, password) {
+  let res, data;
+  try {
+    res = await fetch(SB_URL + '/auth/v1/signup', {
+      method: 'POST',
+      headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, password: password })
+    });
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет и попробуйте ещё раз.';
+    throw err;
+  }
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) throw userAuthErr(res.status, data, 'register');
+  const authData = (data && data.access_token) ? data : (data && data.session && data.session.access_token ? data.session : null);
+  if (!authData) {
+    if (data && data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      const e = new Error('already');
+      e.userMessage = 'Аккаунт с таким email уже существует. Нажмите «Войти».';
+      throw e;
+    }
+    if (data && data.user) {
+      const e = new Error('confirm');
+      e.userMessage = 'Аккаунт создан, но Supabase требует подтвердить email. Отключите «Confirm email» в Authentication → Sign In / Providers → Email и войдите.';
+      throw e;
+    }
+    const e = new Error('signup');
+    e.userMessage = 'Не удалось создать аккаунт. Попробуйте ещё раз.';
+    throw e;
+  }
+  setUserSessionFromAuth(authData, email);
+  await afterUserAuth();
+}
+
+async function accountLogin(email, password) {
+  let res, data;
+  try {
+    res = await fetch(SB_URL + '/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, password: password })
+    });
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет и попробуйте ещё раз.';
+    throw err;
+  }
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) throw userAuthErr(res.status, data, 'login');
+  if (!data || !data.access_token) {
+    const e = new Error('login');
+    e.userMessage = 'Не удалось войти. Проверьте email и пароль.';
+    throw e;
+  }
+  setUserSessionFromAuth(data, email);
+  await afterUserAuth();
+}
+
+/* Аккаунт: кнопка в шапке, шторка входа/регистрации/профиля */
+function accountBtnHtml() {
+  const logged = isUserLoggedIn();
+  if (logged) {
+    const email = userSession.email || '';
+    const ch = (email.trim().charAt(0) || '?').toUpperCase();
+    const label = 'Аккаунт: ' + email;
+    return '<button class="account-btn logged" data-action="account" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + esc(ch) + '</button>';
+  }
+  return '<button class="account-btn" data-action="account" aria-label="Войти или зарегистрироваться" title="Войти или зарегистрироваться">' +
+    uiIcon('user', 'account-ico') + '</button>';
+}
+
+function accountSheetHtml() {
+  if (isUserLoggedIn()) {
+    const email = userSession.email || '';
+    const busy = userSyncBusy || (userCloud.dirty && userCloud.dirty.length);
+    const status = userSyncError
+      ? '<div class="ai-error">' + esc(userSyncError) + '</div>'
+      : '<div class="fam-sync-line"><span class="sync-dot ' + (busy ? 'busy' : 'ok') + '"></span>' +
+        (busy ? 'Сохраняем в облако…' : 'Всё сохранено в аккаунте') + '</div>';
+    return '<div class="backdrop" data-action="close"></div><div class="sheet" id="accountSheet">' +
+      '<div class="sheet-grab"></div>' +
+      '<div class="sheet-head"><div class="sheet-emoji">👤</div>' +
+      '<div class="sheet-title"><h2>Аккаунт</h2><div class="dish-meta">' + esc(email) + '</div></div>' +
+      '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+      '<div class="sheet-body">' +
+      '<div class="account-card"><div class="account-avatar">' + esc((email.trim().charAt(0) || '?').toUpperCase()) + '</div>' +
+      '<div class="account-info"><b>' + esc(email) + '</b><small>Личные данные синхронизируются между устройствами</small></div></div>' +
+      '<p class="ai-lead">В аккаунте сохраняются продукты, меню на неделю, покупки, исключения, избранное, «Не то» и блюда ИИ. При входе на другом устройстве они загрузятся автоматически. Ключ ИИ и семейный раздел настраиваются отдельно.</p>' +
+      status +
+      '<p class="fam-tiny">После выхода личные данные на этом устройстве будут очищены — в аккаунте они останутся.</p>' +
+      '</div>' +
+      '<div class="sheet-foot">' +
+      '<button class="btn btn-danger grow" data-action="accountLogoutAsk">Выйти</button>' +
+      '<button class="btn grow" data-action="close">Закрыть</button>' +
+      '</div></div>';
+  }
+  const isReg = accountMode === 'register';
+  const err = accountError ? '<div class="ai-error">' + esc(accountError) + '</div>' : '';
+  return '<div class="backdrop" data-action="close"></div><div class="sheet" id="accountSheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">👤</div>' +
+    '<div class="sheet-title"><h2>' + (isReg ? 'Регистрация' : 'Вход в аккаунт') + '</h2>' +
+    '<div class="dish-meta">чтобы данные были на всех устройствах</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body">' +
+    '<p class="ai-lead">Приложением можно пользоваться и без регистрации — тогда всё хранится только на этом устройстве. А с аккаунтом продукты, меню, покупки и избранное сохранятся в облаке и будут доступны на телефоне и компьютере.</p>' +
+    '<div class="account-tabs">' +
+    '<button class="account-tab' + (!isReg ? ' active' : '') + '" data-action="accountTab" data-mode="login">Войти</button>' +
+    '<button class="account-tab' + (isReg ? ' active' : '') + '" data-action="accountTab" data-mode="register">Регистрация</button>' +
+    '</div>' +
+    err +
+    '<label class="field-label" for="accEmail">Email</label>' +
+    '<input id="accEmail" class="field" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" value="' + esc(accountDraft.email) + '" />' +
+    '<label class="field-label" for="accPass">Пароль</label>' +
+    '<input id="accPass" class="field" type="password" autocomplete="' + (isReg ? 'new-password' : 'current-password') + '" placeholder="Минимум 6 символов" value="' + esc(accountDraft.pass) + '" />' +
+    (isReg ? '<p class="ai-hint">Пароль — минимум 6 символов. Почта нужна только для входа в аккаунт.</p>' : '') +
+    '</div>' +
+    '<div class="sheet-foot"><button class="btn btn-primary btn-block" data-action="accountSubmit"' + (accountBusy ? ' disabled' : '') + '>' +
+    (accountBusy ? '<span class="spinner"></span>' + (isReg ? 'Создаём аккаунт…' : 'Входим…') : (isReg ? 'Зарегистрироваться' : 'Войти')) +
+    '</button></div></div>';
+}
+
+function openAccountSheet(mode) {
+  accountMode = mode || (isUserLoggedIn() ? 'profile' : 'login');
+  accountError = '';
+  accountBusy = false;
+  showModal(accountSheetHtml());
+}
+
+function refreshOpenAccountSheet() {
+  if (!document.querySelector('#accountSheet')) return;
+  showModal(accountSheetHtml());
+}
+
+function openAccountLogoutConfirm() {
+  const email = userSession && userSession.email ? userSession.email : '';
+  const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">🚪</div>' +
+    '<div class="sheet-title"><h2>Выйти из аккаунта?</h2><div class="dish-meta">' + esc(email) + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body"><p class="ai-lead">Личные продукты, меню, покупки и избранное на этом устройстве будут очищены. В аккаунте они сохранятся — сможете войти снова с любого устройства.</p></div>' +
+    '<div class="sheet-foot">' +
+    '<button class="btn grow" data-action="close">Остаться</button>' +
+    '<button class="btn btn-danger grow" data-action="accountLogout">Выйти</button>' +
+    '</div></div>';
+  showModal(html);
+}
+
+async function accountSubmit() {
+  if (accountBusy) return;
+  const email = ($('#accEmail') ? $('#accEmail').value : '').trim().toLowerCase();
+  const pass = $('#accPass') ? $('#accPass').value : '';
+  accountDraft.email = email;
+  accountDraft.pass = pass;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    accountError = 'Введите корректный email.';
+    refreshOpenAccountSheet();
+    return;
+  }
+  if (pass.length < 6) {
+    accountError = 'Пароль должен быть не короче 6 символов.';
+    refreshOpenAccountSheet();
+    return;
+  }
+  const isReg = accountMode === 'register';
+  accountBusy = true;
+  accountError = '';
+  refreshOpenAccountSheet();
+  try {
+    if (isReg) await accountRegister(email, pass);
+    else await accountLogin(email, pass);
+    accountBusy = false;
+    accountDraft = { email: '', pass: '' };
+    closeModal();
+    renderSpaceBar();
+    if (space === 'my') render();
+    if (userSyncError) {
+      openAccountSheet('profile');
+      toast(isReg ? 'Аккаунт создан · синхронизация не настроена' : 'Вы вошли · синхронизация не настроена');
+    } else {
+      toast(isReg ? 'Аккаунт создан · данные сохранены' : 'Вы вошли · данные загружены');
+    }
+  } catch (e) {
+    accountBusy = false;
+    accountError = (e && e.userMessage) || 'Не удалось выполнить вход. Попробуйте ещё раз.';
+    refreshOpenAccountSheet();
+  }
+}
+
+function accountLogout() {
+  const s = userSession;
+  if (s && s.access_token) {
+    try {
+      fetch(SB_URL + '/auth/v1/logout', {
+        method: 'POST',
+        headers: { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' }
+      });
+    } catch (e) {}
+  }
+  stopUserSync();
+  userSession = null;
+  saveUserSession(null);
+  userCloud = { base: {}, snap: {}, dirty: [] };
+  try { localStorage.removeItem(USER_SYNC_KEY); } catch (e) {}
+  userSyncError = '';
+  userSyncBusy = false;
+
+  myState = freshState();
+  myState.tab = 'products';
+  try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
+  if (!(space === 'family' && fam && fam.info)) {
+    state = myState;
+    activeTab = 'products';
+  }
+  closeModal();
+  lastTab = null;
+  render();
+  toast('Вы вышли из аккаунта · личные данные на устройстве очищены');
 }
 
 /* ---------- создание / вход / выход из семьи ---------- */
@@ -1416,7 +1995,7 @@ function renderSpaceBar() {
       '<button class="space-btn' + (space === 'my' ? ' active' : '') + '" data-action="space" data-space="my">' + uiIcon('user', 'space-ico') + '<span>Моё</span></button>' +
       '<button class="space-btn' + (space === 'family' ? ' active' : '') + '" data-action="space" data-space="family">' + uiIcon('users', 'space-ico') + '<span>Семья</span></button>' +
     '</div>' +
-    '<div class="space-right">' + right + themeBtn + '</div>';
+    '<div class="space-right">' + right + accountBtnHtml() + themeBtn + '</div>';
   document.body.classList.toggle('family-mode', !!inFam);
 }
 
@@ -2433,6 +3012,18 @@ document.addEventListener('click', function (e) {
     closeModal();
   } else if (a === 'theme') {
     toggleTheme();
+  } else if (a === 'account') {
+    openAccountSheet();
+  } else if (a === 'accountTab') {
+    accountMode = el.dataset.mode === 'register' ? 'register' : 'login';
+    accountError = '';
+    showModal(accountSheetHtml());
+  } else if (a === 'accountSubmit') {
+    accountSubmit();
+  } else if (a === 'accountLogoutAsk') {
+    openAccountLogoutConfirm();
+  } else if (a === 'accountLogout') {
+    accountLogout();
   } else if (a === 'space') {
     switchSpace(el.dataset.space);
   } else if (a === 'famCreate') {
@@ -2465,6 +3056,10 @@ document.addEventListener('input', function (e) {
     famDraft.member = t.value;
   } else if (t.id === 'famMember2') {
     famDraft.member2 = t.value;
+  } else if (t.id === 'accEmail') {
+    accountDraft.email = t.value;
+  } else if (t.id === 'accPass') {
+    accountDraft.pass = t.value;
   }
 });
 
@@ -2473,10 +3068,14 @@ window.addEventListener('online', function () {
     syncError = '';
     syncFamily({ manual: true });
   }
+  if (isUserLoggedIn()) syncUser({ manual: true });
 });
 
 document.addEventListener('visibilitychange', function () {
-  if (!document.hidden && space === 'family' && fam && fam.info && !syncBusy) syncFamily();
+  if (!document.hidden) {
+    if (space === 'family' && fam && fam.info && !syncBusy) syncFamily();
+    if (isUserLoggedIn() && space === 'my') syncUser();
+  }
 });
 
 document.addEventListener('change', function (e) {
@@ -2545,3 +3144,7 @@ if (space === 'family' && fam && fam.info) {
   syncFamily({ manual: true });
 }
 render();
+if (isUserLoggedIn()) {
+  startUserSync();
+  syncUser({ manual: true });
+}
