@@ -227,6 +227,28 @@ let modalSeq = 0;
 let aiAbort = null;
 let pendingAIGenerate = false;
 
+/* ---------- тема оформления: светлая (бежевая) / тёмная (коричневая) ---------- */
+const THEME_KEY = 'recipeApp.theme.v1';
+
+function loadTheme() {
+  try { return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch (e) { return 'light'; }
+}
+
+let theme = loadTheme();
+
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#17100b' : '#f1e5d4');
+}
+
+function toggleTheme() {
+  theme = theme === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+  applyTheme();
+  renderSpaceBar();
+}
+
 /* синхронизация семьи */
 let session = loadSession();
 let authPromise = null;
@@ -1383,10 +1405,14 @@ function renderSpaceBar() {
   } else if (space === 'family') {
     right = '<span class="space-hint">общий раздел</span>';
   }
+  const themeLabel = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
+  const themeBtn = '<button class="theme-btn" data-action="theme" aria-label="' + themeLabel + '" title="' + themeLabel + '">' +
+    uiIcon(theme === 'dark' ? 'sun' : 'moon', 'theme-ico') + '</button>';
   el.innerHTML = '<div class="space-toggle">' +
       '<button class="space-btn' + (space === 'my' ? ' active' : '') + '" data-action="space" data-space="my">' + uiIcon('user', 'space-ico') + '<span>Моё</span></button>' +
       '<button class="space-btn' + (space === 'family' ? ' active' : '') + '" data-action="space" data-space="family">' + uiIcon('users', 'space-ico') + '<span>Семья</span></button>' +
-    '</div>' + right;
+    '</div>' +
+    '<div class="space-right">' + right + themeBtn + '</div>';
   document.body.classList.toggle('family-mode', !!inFam);
 }
 
@@ -1682,7 +1708,9 @@ const UI_ICONS = {
   favFill: '<path d="M12 20.1S4.2 15.6 4.2 9.9A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 7.8 3.2c0 5.7-7.8 10.2-7.8 10.2Z" fill="currentColor"/>',
   bad: '<path d="M7.5 13.5V4.8h8.2a1.8 1.8 0 0 1 1.8 1.5l.9 4.2a1.8 1.8 0 0 1-1.8 2.2h-3.2l.6 3.1a2.1 2.1 0 0 1-4.1 1l-1.4-3.3H7.5Z"/><path d="M7.5 4.8H4.8v8.7h2.7"/>',
   user: '<circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 20c.5-3.4 3-5.4 6.6-5.4s6.1 2 6.6 5.4"/>',
-  users: '<circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.2 19.4c.5-3.1 2.7-4.9 6-4.9s5.5 1.8 6 4.9"/><path d="M15.2 5.8a3 3 0 0 1 0 5.6M17.4 14.7c1.9.4 3.1 1.9 3.4 4.2"/>'
+  users: '<circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.2 19.4c.5-3.1 2.7-4.9 6-4.9s5.5 1.8 6 4.9"/><path d="M15.2 5.8a3 3 0 0 1 0 5.6M17.4 14.7c1.9.4 3.1 1.9 3.4 4.2"/>',
+  sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 2.8v2.1M12 19.1v2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M2.8 12h2.1M19.1 12h2.1M5.5 18.5 7 17M17 7l1.5-1.5"/>',
+  moon: '<path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.2 8.2 0 1 0 20 14.5Z"/>'
 };
 
 function uiIcon(name, cls) {
@@ -2358,6 +2386,8 @@ document.addEventListener('click', function (e) {
     clearAIKey();
   } else if (a === 'closeAI') {
     closeModal();
+  } else if (a === 'theme') {
+    toggleTheme();
   } else if (a === 'space') {
     switchSpace(el.dataset.space);
   } else if (a === 'famCreate') {
@@ -2462,6 +2492,8 @@ if (pendingInvite) {
 }
 
 if (TABS.every(function (t) { return t.id !== activeTab; })) activeTab = 'products';
+
+applyTheme();
 
 if (space === 'family' && fam && fam.info) {
   startFamilySync();
