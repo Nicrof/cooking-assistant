@@ -1646,6 +1646,16 @@ select.field {
   line-height: 1.35;
   color: var(--muted);
 }
+.account-notice {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(var(--ok-rgb), .12);
+  border: 1px solid rgba(var(--ok-rgb), .32);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 
 .fam-chip {
   display: inline-flex;

@@ -248,6 +248,7 @@ let aiAbort = null;
 let pendingAIGenerate = false;
 let accountMode = 'login';
 let accountError = '';
+let accountNotice = '';
 let accountBusy = false;
 let accountDraft = { email: '', pass: '' };
 
@@ -1378,7 +1379,7 @@ function userAuthErr(status, d, mode) {
   else if (/already registered|already exists|user_already_exists/.test(low)) msg = 'Аккаунт с таким email уже существует. Нажмите «Войти».';
   else if (/password.*(short|length|weak)|weak_password/.test(low)) msg = 'Пароль слишком короткий — минимум 6 символов.';
   else if (/email.*(invalid|format)|validation_failed|unable to validate email/.test(low)) msg = 'Проверьте правильность email.';
-  else if (/email.*not.*confirmed|email_not_confirmed/.test(low)) msg = 'Email не подтверждён. Подтвердите почту или отключите «Confirm email» в Supabase.';
+  else if (/email.*not.*confirmed|email_not_confirmed/.test(low)) msg = 'Email ещё не подтверждён. Перейдите по ссылке из письма и войдите снова.';
   else if (/rate limit|too many|over_.*rate/.test(low) || status === 429) msg = 'Слишком много попыток. Попробуйте чуть позже.';
   else if (status === 422) msg = 'Проверьте email и пароль (минимум 6 символов).';
   else msg = 'Сервис входа ответил ошибкой (' + status + '). Попробуйте ещё раз.';
@@ -1622,11 +1623,12 @@ async function afterUserAuth() {
 
 async function accountRegister(email, password) {
   let res, data;
+  const redirect = location.origin + location.pathname;
   try {
-    res = await fetch(SB_URL + '/auth/v1/signup', {
+    res = await fetch(SB_URL + '/auth/v1/signup?redirect_to=' + encodeURIComponent(redirect), {
       method: 'POST',
       headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email, password: password })
+      body: JSON.stringify({ email: email, password: password, data: {}, gotrue_meta_security: {} })
     });
   } catch (e) {
     const err = new Error('network');
@@ -1643,9 +1645,8 @@ async function accountRegister(email, password) {
       throw e;
     }
     if (data && data.user) {
-      const e = new Error('confirm');
-      e.userMessage = 'Аккаунт создан, но Supabase требует подтвердить email. Отключите «Confirm email» в Authentication → Sign In / Providers → Email и войдите.';
-      throw e;
+      /* Подтверждение почты включено: аккаунт создан, но сессии ещё нет */
+      return 'confirm';
     }
     const e = new Error('signup');
     e.userMessage = 'Не удалось создать аккаунт. Попробуйте ещё раз.';
@@ -1653,6 +1654,7 @@ async function accountRegister(email, password) {
   }
   setUserSessionFromAuth(authData, email);
   await afterUserAuth();
+  return 'ok';
 }
 
 async function accountLogin(email, password) {
@@ -1718,6 +1720,7 @@ function accountSheetHtml() {
       '</div></div>';
   }
   const isReg = accountMode === 'register';
+  const note = accountNotice ? '<div class="account-notice">' + esc(accountNotice) + '</div>' : '';
   const err = accountError ? '<div class="ai-error">' + esc(accountError) + '</div>' : '';
   return '<div class="backdrop" data-action="close"></div><div class="sheet" id="accountSheet">' +
     '<div class="sheet-grab"></div>' +
@@ -1731,12 +1734,12 @@ function accountSheetHtml() {
     '<button class="account-tab' + (!isReg ? ' active' : '') + '" data-action="accountTab" data-mode="login">Войти</button>' +
     '<button class="account-tab' + (isReg ? ' active' : '') + '" data-action="accountTab" data-mode="register">Регистрация</button>' +
     '</div>' +
-    err +
+    note + err +
     '<label class="field-label" for="accEmail">Email</label>' +
     '<input id="accEmail" class="field" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" value="' + esc(accountDraft.email) + '" />' +
     '<label class="field-label" for="accPass">Пароль</label>' +
     '<input id="accPass" class="field" type="password" autocomplete="' + (isReg ? 'new-password' : 'current-password') + '" placeholder="Минимум 6 символов" value="' + esc(accountDraft.pass) + '" />' +
-    (isReg ? '<p class="ai-hint">Пароль — минимум 6 символов. Почта нужна только для входа в аккаунт.</p>' : '') +
+    (isReg ? '<p class="ai-hint">Пароль — минимум 6 символов. После регистрации придёт письмо для подтверждения почты — перейдите по ссылке из него и войдите.</p>' : '') +
     '</div>' +
     '<div class="sheet-foot"><button class="btn btn-primary btn-block" data-action="accountSubmit"' + (accountBusy ? ' disabled' : '') + '>' +
     (accountBusy ? '<span class="spinner"></span>' + (isReg ? 'Создаём аккаунт…' : 'Входим…') : (isReg ? 'Зарегистрироваться' : 'Войти')) +
@@ -1746,6 +1749,7 @@ function accountSheetHtml() {
 function openAccountSheet(mode) {
   accountMode = mode || (isUserLoggedIn() ? 'profile' : 'login');
   accountError = '';
+  accountNotice = '';
   accountBusy = false;
   showModal(accountSheetHtml());
 }
@@ -1789,11 +1793,20 @@ async function accountSubmit() {
   const isReg = accountMode === 'register';
   accountBusy = true;
   accountError = '';
+  accountNotice = '';
   refreshOpenAccountSheet();
   try {
-    if (isReg) await accountRegister(email, pass);
+    let res = 'ok';
+    if (isReg) res = await accountRegister(email, pass);
     else await accountLogin(email, pass);
     accountBusy = false;
+    if (res === 'confirm') {
+      accountMode = 'login';
+      accountNotice = 'Аккаунт создан! Мы отправили письмо для подтверждения на ' + email + '. Перейдите по ссылке из письма — после подтверждения войдите в аккаунт. Письма нет? Проверьте папку «Спам».';
+      accountDraft = { email: email, pass: '' };
+      refreshOpenAccountSheet();
+      return;
+    }
     accountDraft = { email: '', pass: '' };
     closeModal();
     renderSpaceBar();
@@ -1809,6 +1822,38 @@ async function accountSubmit() {
     accountError = (e && e.userMessage) || 'Не удалось выполнить вход. Попробуйте ещё раз.';
     refreshOpenAccountSheet();
   }
+}
+
+/* После перехода по ссылке из письма Supabase возвращает токены в #hash — входим автоматически */
+async function consumeAuthRedirect() {
+  try {
+    const raw = String(location.hash || '').replace(/^#/, '');
+    if (!raw || raw.indexOf('access_token=') === -1) return false;
+    const params = new URLSearchParams(raw);
+    const at = params.get('access_token');
+    const rt = params.get('refresh_token');
+    if (!at || !rt) return false;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    let u = null;
+    try {
+      const res = await fetch(SB_URL + '/auth/v1/user', { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + at } });
+      if (res.ok) u = await res.json();
+    } catch (e) {}
+    if (!u || !u.id) return false;
+    userSession = {
+      access_token: at,
+      refresh_token: rt,
+      expires_at: Date.now() + (Number(params.get('expires_in')) || 3600) * 1000,
+      user_id: u.id,
+      email: u.email || ''
+    };
+    saveUserSession(userSession);
+    await afterUserAuth();
+    renderSpaceBar();
+    if (space === 'my') render();
+    toast('Почта подтверждена · вы вошли в аккаунт');
+    return true;
+  } catch (e) { return false; }
 }
 
 function accountLogout() {
@@ -3115,6 +3160,7 @@ document.addEventListener('click', function (e) {
   } else if (a === 'accountTab') {
     accountMode = el.dataset.mode === 'register' ? 'register' : 'login';
     accountError = '';
+    accountNotice = '';
     showModal(accountSheetHtml());
   } else if (a === 'accountSubmit') {
     accountSubmit();
@@ -3245,7 +3291,9 @@ if (space === 'family' && fam && fam.info) {
   syncFamily({ manual: true });
 }
 render();
-if (isUserLoggedIn()) {
+if (location.hash && location.hash.indexOf('access_token=') !== -1) {
+  consumeAuthRedirect();
+} else if (isUserLoggedIn()) {
   startUserSync();
   syncUser({ manual: true });
 }
