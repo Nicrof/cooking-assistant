@@ -251,6 +251,25 @@ let accountError = '';
 let accountNotice = '';
 let accountBusy = false;
 let accountDraft = { email: '', pass: '', code: '' };
+let accountAutoconfirm = null; /* null — ещё не знаем; true — почту подтверждать не нужно */
+
+/* Узнаём у Supabase, требуется ли подтверждение email (Authentication → Confirm email) */
+async function loadAuthSettings() {
+  try {
+    const res = await fetch(SB_URL + '/auth/v1/settings', { headers: { apikey: SB_KEY } });
+    if (!res.ok) return;
+    const d = await res.json();
+    if (d && typeof d.mailer_autoconfirm === 'boolean') {
+      const changed = accountAutoconfirm !== d.mailer_autoconfirm;
+      accountAutoconfirm = d.mailer_autoconfirm;
+      const ae = document.activeElement;
+      const typing = ae && (ae.id === 'accEmail' || ae.id === 'accPass' || ae.id === 'accCode');
+      if (changed && !typing && !isUserLoggedIn() && accountMode !== 'code' && !accountBusy && document.querySelector('#accountSheet')) {
+        refreshOpenAccountSheet();
+      }
+    }
+  } catch (e) {}
+}
 
 /* ---------- тема оформления: светлая (бежевая) / тёмная (коричневая) ---------- */
 const THEME_KEY = 'recipeApp.theme.v1';
@@ -1829,8 +1848,10 @@ function accountSheetHtml() {
     '<label class="field-label" for="accPass">Пароль</label>' +
     '<input id="accPass" class="field" type="password" autocomplete="' + (isReg ? 'new-password' : 'current-password') + '" placeholder="Минимум 6 символов" value="' + esc(accountDraft.pass) + '" />' +
     (isReg
-      ? '<p class="ai-hint">Пароль — минимум 6 символов. После регистрации на почту придёт письмо с 6-значным кодом — введите его в приложении.</p>'
-      : '<p class="ai-hint">Не подтвердили почту после регистрации? <button type="button" class="account-link" data-action="accountTab" data-mode="code">Ввести код из письма</button></p>') +
+      ? '<p class="ai-hint">' + (accountAutoconfirm === true
+          ? 'Пароль — минимум 6 символов. Email нужен только как логин для входа: подтверждать его не нужно, письмо присылать не будем — можно указать даже несуществующий адрес.'
+          : 'Пароль — минимум 6 символов. После регистрации на почту придёт письмо с 6-значным кодом — введите его в приложении.') + '</p>'
+      : (accountAutoconfirm === true ? '' : '<p class="ai-hint">Не подтвердили почту после регистрации? <button type="button" class="account-link" data-action="accountTab" data-mode="code">Ввести код из письма</button></p>')) +
     '</div>' +
     '<div class="sheet-foot"><button class="btn btn-primary btn-block" data-action="accountSubmit"' + (accountBusy ? ' disabled' : '') + '>' +
     (accountBusy ? '<span class="spinner"></span>' + (isReg ? 'Создаём аккаунт…' : 'Входим…') : (isReg ? 'Зарегистрироваться' : 'Войти')) +
@@ -1844,6 +1865,7 @@ function openAccountSheet(mode) {
   accountBusy = false;
   accountDraft.code = '';
   showModal(accountSheetHtml());
+  loadAuthSettings();
 }
 
 function refreshOpenAccountSheet() {
@@ -3451,6 +3473,7 @@ if (space === 'family' && fam && fam.info) {
   syncFamily({ manual: true });
 }
 render();
+loadAuthSettings();
 if (location.hash && location.hash.indexOf('access_token=') !== -1) {
   consumeAuthRedirect();
 } else if (isUserLoggedIn()) {
