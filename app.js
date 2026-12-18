@@ -1103,7 +1103,7 @@ function openAISettings(autoStart) {
     '<div class="sheet-head"><div class="sheet-emoji">✨</div>' +
     '<div class="sheet-title"><h2>Настройки ИИ</h2>' +
     '<div class="dish-meta">ключ хранится только на этом устройстве</div></div>' +
-    '<button class="x" data-action="closeAI" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="closeAI" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body">' +
     '<p class="ai-lead">Кнопка «✨ Придумай ещё» попросит ИИ придумать новое мясное блюдо под ваш приём пищи. Ключ хранится в этом браузере и отправляется только выбранному сервису.</p>' +
     '<label class="field-label" for="aiProvider">Сервис</label>' +
@@ -2163,7 +2163,7 @@ function accountSheetHtml() {
       '<div class="sheet-grab"></div>' +
       '<div class="sheet-head"><div class="sheet-emoji">👤</div>' +
       '<div class="sheet-title"><h2>Аккаунт</h2><div class="dish-meta">' + esc(email) + '</div></div>' +
-      '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+      '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
       '<div class="sheet-body">' +
       '<div class="account-card"><div class="account-avatar">' + esc((email.trim().charAt(0) || '?').toUpperCase()) + '</div>' +
       '<div class="account-info"><b>' + esc(email) + '</b><small>Личные данные синхронизируются между устройствами</small></div></div>' +
@@ -2185,7 +2185,7 @@ function accountSheetHtml() {
     '<div class="sheet-head"><div class="sheet-emoji">' + (isCode ? '📨' : '👤') + '</div>' +
     '<div class="sheet-title"><h2>' + (isCode ? 'Подтверждение почты' : (isReg ? 'Регистрация' : 'Вход в аккаунт')) + '</h2>' +
     '<div class="dish-meta">' + (isCode ? 'код из письма' : 'чтобы данные были на всех устройствах') + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>';
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>';
 
   if (isCode) {
     return head +
@@ -2249,7 +2249,7 @@ function openAccountLogoutConfirm() {
     '<div class="sheet-grab"></div>' +
     '<div class="sheet-head"><div class="sheet-emoji">🚪</div>' +
     '<div class="sheet-title"><h2>Выйти из аккаунта?</h2><div class="dish-meta">' + esc(email) + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body"><p class="ai-lead">Личные продукты, меню, покупки и избранное на этом устройстве будут очищены. В аккаунте они сохранятся — сможете войти снова с любого устройства.</p></div>' +
     '<div class="sheet-foot">' +
     '<button class="btn grow" data-action="close">Остаться</button>' +
@@ -2769,7 +2769,7 @@ function openFamilySheet() {
     '<div class="sheet-head"><div class="sheet-emoji">👨‍👩‍👧</div>' +
     '<div class="sheet-title"><h2>' + esc(info.name) + '</h2>' +
     '<div class="dish-meta">семейное меню · ' + (members.length ? 'участников: ' + members.length : 'пока только вы') + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body">' +
       '<div class="fam-code-card">' +
         '<div class="fam-code-label">Код приглашения</div>' +
@@ -2818,7 +2818,7 @@ function openLeaveConfirm() {
     '<div class="sheet-head"><div class="sheet-emoji">🚪</div>' +
     '<div class="sheet-title"><h2>Выйти из семьи?</h2>' +
     '<div class="dish-meta">' + esc(fam && fam.info ? fam.info.name : '') + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body"><p class="ai-lead">Общие меню, продукты и покупки останутся у остальных участников. На этом телефоне снова откроется ваш личный раздел «Моё» — его данные не изменятся.</p></div>' +
     '<div class="sheet-foot">' +
       '<button class="btn grow" data-action="close">Остаться</button>' +
@@ -3443,7 +3443,7 @@ function openRecipeForm(editId) {
       '<div class="sheet-head"><div class="sheet-emoji">' + (editing ? '✏️' : '📝') + '</div>' +
       '<div class="sheet-title"><h2>' + (editing ? 'Изменить рецепт' : 'Новый рецепт') + '</h2>' +
       '<div class="dish-meta">' + (editing ? 'изменения сохранятся в «Моих рецептах»' : 'появится в «Моих рецептах» и в подборе блюд') + '</div></div>' +
-      '<button type="button" class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+      '<button type="button" class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
       '<div class="sheet-body recipe-form-body">' +
         '<div class="ai-error" id="recError" hidden></div>' +
         '<input type="hidden" id="recEditId" value="' + esc(editing ? editing.id : '') + '" />' +
@@ -3646,7 +3646,7 @@ function openRemoveRecipeConfirm(id) {
     '<div class="sheet-grab"></div>' +
     '<div class="sheet-head"><div class="sheet-emoji">🗑️</div>' +
     '<div class="sheet-title"><h2>Удалить рецепт?</h2><div class="dish-meta">' + esc(r.title) + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body"><p class="ai-lead">Рецепт исчезнет из «Моих рецептов» и из подбора блюд. Если он стоит в меню, блюдо уберётся из меню.</p></div>' +
     '<div class="sheet-foot">' +
       '<button class="btn grow" data-action="close">Оставить</button>' +
@@ -3824,7 +3824,7 @@ function openDish(id, target) {
     '<div class="sheet-head"><div class="sheet-emoji">' + r.emoji + '</div>' +
     '<div class="sheet-title"><h2>' + esc(r.title) + '</h2>' +
     '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body">' +
     '<div class="pills"><span class="tag">' + esc(catTag(r.cat)) + '</span>' +
     (r.asian ? '<span class="tag">азия</span>' : '') +
@@ -3859,7 +3859,7 @@ function openSlotChooser(id) {
     '<div class="sheet-grab"></div>' +
     '<div class="sheet-head"><div class="sheet-emoji">' + r.emoji + '</div>' +
     '<div class="sheet-title"><h2>Куда добавить?</h2><div class="dish-meta">' + esc(r.title) + '</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body"><div class="slot-list">';
 
   for (let d = 0; d < DAYS; d++) {
@@ -4282,6 +4282,59 @@ document.addEventListener('keydown', function (e) {
     else if (picker) closePicker();
   }
 });
+
+/* ---------- мобильные жесты ----------
+   Не даём странице «вилять» влево-вправо при свайпе за край (кроме горизонтальных
+   прокручиваемых лент вроде категорий) и запрещаем pinch-zoom двумя пальцами. */
+(function initTouchGuards() {
+  let start = null;
+
+  function canScrollX(el) {
+    let node = el;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (node.nodeType === 1) {
+        const sw = node.scrollWidth;
+        const cw = node.clientWidth;
+        if (sw > cw + 2) {
+          const ox = getComputedStyle(node).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+      }
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  document.addEventListener('touchstart', function (e) {
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      start = { x: t.clientX, y: t.clientY, allowX: canScrollX(e.target) };
+    } else {
+      start = null;
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchmove', function (e) {
+    if (e.touches.length > 1) {
+      /* приблизить/отдалить контент на мобильных нельзя */
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    if (!start || !e.cancelable) return;
+    if (start.allowX) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy)) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  /* iOS Safari: отдельные события жестов (pinch) */
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (name) {
+    document.addEventListener(name, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  });
+})();
 
 let toastTimer = null;
 function toast(msg) {

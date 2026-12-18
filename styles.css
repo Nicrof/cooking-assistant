@@ -98,7 +98,10 @@ html, body {
   margin: 0;
   padding: 0;
   overflow: hidden;
+  overflow-x: clip;
   overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
 }
 html { background: var(--app-bottom); }
 
@@ -877,10 +880,15 @@ html.pwa .app {
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
+  transition: color .14s, border-color .14s, transform .12s;
 }
+.x svg { display: block; pointer-events: none; }
+.x:hover { color: var(--accent); border-color: rgba(var(--accent-rgb), .35); }
+.x:active { transform: scale(.92); }
 
 .sheet-body {
   padding: 0 18px 18px;
@@ -2000,4 +2008,187 @@ select.field {
   .fam-chip-name { max-width: 46px; }
   .account-btn, .theme-btn { flex-basis: 32px; width: 32px; height: 32px; }
   .fam-code { font-size: 30px; }
+}
+
+/* ============================================================
+   Десктопная версия: боковая панель и широкий контент.
+   Мобильная раскладка (до 899px) остаётся без изменений.
+   ============================================================ */
+@media (min-width: 900px) {
+  body { padding: 24px; }
+
+  html .app {
+    display: grid;
+    grid-template-columns: 268px minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "top main"
+      "space main"
+      "nav main";
+    width: 100%;
+    max-width: 1280px;
+    height: calc(100dvh - 48px);
+    margin: 0 auto;
+    border-radius: 30px;
+    border: 1px solid var(--line);
+    box-shadow: 0 40px 90px rgba(var(--shadow-rgb), .45), inset 0 1px 0 rgba(var(--tint-rgb), .04);
+    overflow: hidden;
+  }
+  html.pwa .app { max-width: 1280px; }
+
+  html .app::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 268px;
+    background: rgba(var(--tint-rgb), .025);
+    border-right: 1px solid var(--line-soft);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  html .app > .topbar {
+    grid-area: top;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 24px 20px 12px;
+    position: relative;
+    z-index: 1;
+  }
+  html .app > .topbar .brand { flex: none; }
+  html .app > .topbar .logo { width: 46px; height: 46px; flex-basis: 46px; border-radius: 15px; font-size: 23px; }
+  html .app > .topbar .brand-title { font-size: 17px; }
+  html .app > .topbar .brand-sub { font-size: 11.5px; }
+  html .app > .topbar .topbar-right {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+  }
+  html .app > .topbar .made-by { font-size: 10.5px; }
+  html .app > .topbar .badge { font-size: 10.5px; padding: 4px 8px; }
+
+  html .app > .spacebar {
+    grid-area: space;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 4px 18px 14px;
+    min-height: 0;
+    position: relative;
+    z-index: 1;
+  }
+  html .app > .spacebar .space-toggle { display: flex; flex: 1 1 132px; min-width: 0; width: auto; border-radius: 15px; padding: 3px; gap: 2px; }
+  html .app > .spacebar .space-btn { flex: 1 1 0; min-width: 0; justify-content: center; padding: 8px 6px; font-size: 12.5px; gap: 4px; border-radius: 12px; }
+  html .app > .spacebar .space-btn svg { width: 15px; height: 15px; flex-basis: 15px; }
+  html .app > .spacebar .space-right { margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 5px; max-width: 100%; }
+  html .app > .spacebar .fam-chip { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+  html .app > .spacebar .fam-chip-name { max-width: 96px; }
+  html .app > .spacebar .account-btn,
+  html .app > .spacebar .theme-btn { flex: 0 0 34px; width: 34px; height: 34px; }
+  html .app > .spacebar .account-btn svg,
+  html .app > .spacebar .theme-btn svg { width: 17px; height: 17px; }
+
+  html .app > .tabbar {
+    grid-area: nav;
+    position: static;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 14px 16px 20px;
+    background: transparent;
+    backdrop-filter: none;
+    border: 0;
+    border-top: 1px dashed var(--line);
+    border-radius: 0;
+    transform: none;
+    box-shadow: none;
+    z-index: 1;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  html .app > .tabbar::-webkit-scrollbar { display: none; }
+  html .app > .tabbar .tab {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 14px;
+    font-size: 13.5px;
+    font-weight: 650;
+    text-align: left;
+    transition: background .16s, color .16s, box-shadow .16s;
+  }
+  html .app > .tabbar .tab[data-tab="mine"] { font-size: 13.5px; }
+  html .app > .tabbar .tab .ico { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 0; }
+  html .app > .tabbar .tab .ico svg { width: 21px; height: 21px; }
+  html .app > .tabbar .tab .tab-label { letter-spacing: normal; line-height: 1.2; white-space: nowrap; }
+  html .app > .tabbar .tab[data-tab="mine"] .tab-label { letter-spacing: normal; }
+  html .app > .tabbar .tab:hover { color: var(--text-soft); background: rgba(var(--tint-rgb), .04); }
+  html .app > .tabbar .tab.active {
+    background: linear-gradient(180deg, rgba(var(--accent-rgb), .18), rgba(var(--accent-2-rgb), .1));
+    box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .24);
+    color: var(--text);
+  }
+  html .app > .tabbar .tab.active .ico { color: var(--accent); }
+  html .app > .tabbar .tab:active .ico { transform: scale(.94); }
+
+  html .app > .screen {
+    grid-area: main;
+    height: auto;
+    min-height: 0;
+    padding: 30px 36px 46px;
+    position: relative;
+    z-index: 1;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--tint-rgb), .22) transparent;
+  }
+  html .app > .screen::-webkit-scrollbar { display: block; width: 8px; }
+  html .app > .screen::-webkit-scrollbar-thumb { background: rgba(var(--tint-rgb), .2); border-radius: 999px; }
+  html .app > .screen::-webkit-scrollbar-track { background: transparent; }
+  html .app > .screen > * { width: 100%; max-width: 920px; margin-left: auto; margin-right: auto; }
+  .hero { padding: 2px 2px 20px; }
+  .hero h1 { font-size: 32px; }
+  .hero.small h1 { font-size: 26px; }
+  .hero p { font-size: 15px; line-height: 1.55; max-width: 720px; }
+
+  .picker-head, .picker-body { width: 100%; max-width: 960px; margin-left: auto; margin-right: auto; }
+  .picker-head { padding: 22px 24px 12px; }
+  .picker-body { padding: 4px 24px 36px; }
+  .picker-title { font-size: 24px; }
+  .pick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .modal { padding-bottom: 24px; }
+  .sheet { max-width: 560px; }
+  .sheet-head { padding: 8px 22px 14px; }
+  .sheet-body { padding: 0 22px 20px; }
+  .sheet-foot { padding: 12px 22px calc(14px + env(safe-area-inset-bottom)); }
+  .toast { bottom: 34px; }
+}
+
+@media (min-width: 1120px) {
+  html .app > .screen > .list,
+  .recipe-list .list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .screen .days {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 20px;
+    align-items: start;
+  }
+  .screen .day { margin-top: 0; }
+  .pick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
