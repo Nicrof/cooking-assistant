@@ -942,8 +942,8 @@ button { font-family: inherit; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 6px 2px 6px;
+  gap: 2px;
+  padding: 4px 2px 5px;
   border: 0;
   border-radius: 16px;
   background: none;
@@ -957,12 +957,12 @@ button { font-family: inherit; }
   display: grid;
   place-items: center;
   width: 36px;
-  height: 30px;
+  height: 28px;
   border-radius: 11px;
   color: var(--muted);
-  transition: color .18s, background .18s, box-shadow .18s, transform .18s;
+  transition: color .18s, transform .18s;
 }
-.tab .ico svg { width: 21px; height: 21px; display: block; }
+.tab .ico svg { width: 24px; height: 24px; display: block; }
 .tab:active .ico { transform: scale(.92); }
 .tab.active {
   color: var(--text);
@@ -971,9 +971,6 @@ button { font-family: inherit; }
 }
 .tab.active .ico {
   color: var(--accent);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), .28), rgba(var(--accent-2-rgb), .2));
-  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .2);
-  transform: translateY(-1px);
 }
 .tab.active .tab-label { color: var(--text); }
 .tab-label { letter-spacing: -.1px; transition: color .18s; }
