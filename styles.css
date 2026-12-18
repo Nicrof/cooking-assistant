@@ -1985,7 +1985,11 @@ select.field {
   resize: vertical;
   font-family: inherit;
 }
-.recipe-del-link { display: inline-block; margin-top: 6px; color: var(--bad); font-size: 12.5px; }
+.my-rec-item { display: flex; flex-direction: column; gap: 6px; }
+.recipe-actions { display: flex; gap: 8px; margin-top: 12px; }
+.my-rec-item .recipe-actions { margin-top: 0; }
+.recipe-actions .btn { flex: 1 1 0; min-width: 0; }
+.recipe-actions .btn svg { width: 17px; height: 17px; }
 
 @media (max-width: 380px) {
   .topbar { gap: 8px; padding-left: 14px; padding-right: 14px; }

@@ -3012,6 +3012,8 @@ const UI_ICONS = {
   favFill: '<path d="M12 20.1S4.2 15.6 4.2 9.9A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 7.8 3.2c0 5.7-7.8 10.2-7.8 10.2Z" fill="currentColor"/>',
   bad: '<path d="M7.5 13.5V4.8h8.2a1.8 1.8 0 0 1 1.8 1.5l.9 4.2a1.8 1.8 0 0 1-1.8 2.2h-3.2l.6 3.1a2.1 2.1 0 0 1-4.1 1l-1.4-3.3H7.5Z"/><path d="M7.5 4.8H4.8v8.7h2.7"/>',
   book: '<path d="M4 5.5c2.7-.9 5.4-.9 8 0 2.6-.9 5.3-.9 8 0v12.7c-2.7-.9-5.4-.9-8 0-2.6-.9-5.3-.9-8 0V5.5Z"/><path d="M12 5.5v12.7"/>',
+  edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="M13.5 6.5l3 3"/>',
+  trash: '<path d="M4.5 7h15"/><path d="M9 7V4.8h6V7"/><path d="M6.5 7l.8 12.1a1.8 1.8 0 0 0 1.8 1.7h5.8a1.8 1.8 0 0 0 1.8-1.7L17.5 7"/><path d="M10 11v5.5M14 11v5.5"/>',
   user: '<circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 20c.5-3.4 3-5.4 6.6-5.4s6.1 2 6.6 5.4"/>',
   users: '<circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.2 19.4c.5-3.1 2.7-4.9 6-4.9s5.5 1.8 6 4.9"/><path d="M15.2 5.8a3 3 0 0 1 0 5.6M17.4 14.7c1.9.4 3.1 1.9 3.4 4.2"/>',
   sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 2.8v2.1M12 19.1v2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M2.8 12h2.1M19.1 12h2.1M5.5 18.5 7 17M17 7l1.5-1.5"/>',
@@ -3360,7 +3362,13 @@ function myRecipesListHtml() {
       '<div class="empty-title">Ничего не найдено</div>' +
       '<div class="empty-text">Попробуйте изменить запрос — поиск идёт по названию, категории и ингредиентам.</div></div>';
   }
-  return '<div class="list">' + list.map(function (r) { return dishCard(r, {}); }).join('') + '</div>';
+  return '<div class="list">' + list.map(function (r) {
+    return '<div class="my-rec-item">' + dishCard(r, {}) +
+      '<div class="recipe-actions">' +
+        '<button type="button" class="btn btn-sm grow" data-action="editRecipe" data-id="' + esc(r.id) + '">' + uiIcon('edit', 'btn-ico') + ' Изменить</button>' +
+        '<button type="button" class="btn btn-sm btn-danger grow" data-action="removeMyRecipeAsk" data-id="' + esc(r.id) + '">' + uiIcon('trash', 'btn-ico') + ' Удалить</button>' +
+      '</div></div>';
+  }).join('') + '</div>';
 }
 
 function viewMyRecipes() {
@@ -3395,15 +3403,17 @@ function renderMyRecipesList() {
   }
 }
 
-function ingRowHtml() {
+function ingRowHtml(n, q) {
   return '<div class="ing-row">' +
-    '<input class="field ing-n" type="text" maxlength="60" autocomplete="off" list="recProdList" placeholder="Ингредиент" />' +
-    '<input class="field ing-q" type="text" maxlength="30" autocomplete="off" placeholder="Кол-во" />' +
+    '<input class="field ing-n" type="text" maxlength="60" autocomplete="off" list="recProdList" placeholder="Ингредиент" value="' + esc(n || '') + '" />' +
+    '<input class="field ing-q" type="text" maxlength="30" autocomplete="off" placeholder="Кол-во" value="' + esc(q || '') + '" />' +
     '<button type="button" class="ing-del" data-action="removeIngRow" aria-label="Убрать ингредиент" title="Убрать">' + recipeCrossIcon() + '</button>' +
     '</div>';
 }
 
-function openRecipeForm() {
+function openRecipeForm(editId) {
+  const editing = editId ? (state.myRecipes || []).filter(function (r) { return r.id === editId; })[0] : null;
+  const curCat = editing ? editing.cat : '';
   const catChips = [
     { id: 'Основное', label: 'Второе' },
     { id: 'Суп', label: 'Суп' },
@@ -3413,8 +3423,11 @@ function openRecipeForm() {
     { id: 'Закуска', label: 'Закуска' }
   ];
   customRecipeCats().forEach(function (c) { catChips.push({ id: c, label: c }); });
+  if (curCat && !catChips.some(function (c) { return c.id === curCat; })) {
+    catChips.push({ id: curCat, label: curCat });
+  }
   const chipsHtml = catChips.map(function (c) {
-    return '<button type="button" class="chip cat-chip rec-cat-chip" data-action="recCat" data-cat="' + esc(c.id) + '">' + esc(c.label) + '</button>';
+    return '<button type="button" class="chip cat-chip rec-cat-chip' + (curCat === c.id ? ' on' : '') + '" data-action="recCat" data-cat="' + esc(c.id) + '">' + esc(c.label) + '</button>';
   }).join('') + '<button type="button" class="chip cat-chip rec-cat-chip" data-action="recCat" data-cat="__custom">+ Своя категория</button>';
 
   const ingOptions = [];
@@ -3426,37 +3439,43 @@ function openRecipeForm() {
     ingOptions.push(n);
   });
 
+  const ingRowsHtml = editing && editing.ing && editing.ing.length
+    ? editing.ing.map(function (i) { return ingRowHtml(i.n, i.q); }).join('')
+    : ingRowHtml() + ingRowHtml() + ingRowHtml();
+
   const html = '<div class="backdrop" data-action="close"></div>' +
     '<form class="sheet recipe-form" id="recipeFormSheet" autocomplete="off" novalidate>' +
       '<div class="sheet-grab"></div>' +
-      '<div class="sheet-head"><div class="sheet-emoji">📝</div>' +
-      '<div class="sheet-title"><h2>Новый рецепт</h2><div class="dish-meta">появится в «Моих рецептах» и в подборе блюд</div></div>' +
+      '<div class="sheet-head"><div class="sheet-emoji">' + (editing ? '✏️' : '📝') + '</div>' +
+      '<div class="sheet-title"><h2>' + (editing ? 'Изменить рецепт' : 'Новый рецепт') + '</h2>' +
+      '<div class="dish-meta">' + (editing ? 'изменения сохранятся в «Моих рецептах»' : 'появится в «Моих рецептах» и в подборе блюд') + '</div></div>' +
       '<button type="button" class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
       '<div class="sheet-body recipe-form-body">' +
         '<div class="ai-error" id="recError" hidden></div>' +
+        '<input type="hidden" id="recEditId" value="' + esc(editing ? editing.id : '') + '" />' +
         '<label class="field-label" for="recTitle">Название рецепта</label>' +
-        '<input class="field" id="recTitle" type="text" maxlength="80" autocomplete="off" placeholder="Например, Бабушкин борщ" />' +
+        '<input class="field" id="recTitle" type="text" maxlength="80" autocomplete="off" placeholder="Например, Бабушкин борщ" value="' + esc(editing ? editing.title : '') + '" />' +
 
         '<label class="field-label">Категория</label>' +
-        '<input type="hidden" id="recCatValue" value="" />' +
+        '<input type="hidden" id="recCatValue" value="' + esc(curCat) + '" />' +
         '<div class="chips rec-cat-chips" id="recCatChips">' + chipsHtml + '</div>' +
         '<input class="field rec-cat-custom" id="recCatCustom" type="text" maxlength="30" autocomplete="off" placeholder="Название своей категории" hidden />' +
 
         '<label class="field-label" for="recTime">Время приготовления, мин <span class="opt-label">— по желанию</span></label>' +
-        '<input class="field" id="recTime" type="number" inputmode="numeric" min="1" max="600" step="1" autocomplete="off" placeholder="Например, 30" />' +
+        '<input class="field" id="recTime" type="number" inputmode="numeric" min="1" max="600" step="1" autocomplete="off" placeholder="Например, 30" value="' + esc(editing && editing.time ? String(editing.time) : '') + '" />' +
 
         '<label class="field-label">Ингредиенты</label>' +
-        '<div id="recIngRows">' + ingRowHtml() + ingRowHtml() + ingRowHtml() + '</div>' +
+        '<div id="recIngRows">' + ingRowsHtml + '</div>' +
         '<button type="button" class="btn btn-sm recipe-add-ing" data-action="addIngRow">' + plusIcon('add-plus-ico') + ' Добавить ингредиент</button>' +
         '<datalist id="recProdList">' + ingOptions.map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>' +
         '<p class="ai-hint">Пишите продукты так, как они называются у вас на кухне («картофель», «курица», «сыр»): тогда они появятся в «Продуктах», а рецепт будет предлагаться, когда всё есть.</p>' +
 
         '<label class="field-label" for="recSteps">Способ приготовления</label>' +
-        '<textarea class="field" id="recSteps" rows="5" maxlength="4000" placeholder="Опишите шаги — каждый с новой строки"></textarea>' +
+        '<textarea class="field" id="recSteps" rows="5" maxlength="4000" placeholder="Опишите шаги — каждый с новой строки">' + esc(editing ? editing.steps.join('\n') : '') + '</textarea>' +
       '</div>' +
       '<div class="sheet-foot">' +
         '<button type="button" class="btn grow" data-action="close">Отмена</button>' +
-        '<button type="submit" class="btn btn-primary grow">Сохранить рецепт</button>' +
+        '<button type="submit" class="btn btn-primary grow">' + (editing ? 'Сохранить изменения' : 'Сохранить рецепт') + '</button>' +
       '</div>' +
     '</form>';
   showModal(html);
@@ -3515,6 +3534,7 @@ function setRecipeError(msg) {
 }
 
 function saveMyRecipeForm() {
+  const editId = $('#recEditId') ? $('#recEditId').value.trim() : '';
   const titleEl = $('#recTitle');
   const title = titleEl ? titleEl.value.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
   const rawCat = ($('#recCatValue') ? $('#recCatValue').value : '').trim();
@@ -3568,9 +3588,35 @@ function saveMyRecipeForm() {
     return;
   }
 
-  if ((state.myRecipes || []).some(function (r) { return norm(r.title) === norm(title); })) {
+  if ((state.myRecipes || []).some(function (r) { return r.id !== editId && norm(r.title) === norm(title); })) {
     setRecipeError('Рецепт с таким названием уже есть в «Моих рецептах».');
     if (titleEl) titleEl.focus();
+    return;
+  }
+
+  if (editId) {
+    const idx = (state.myRecipes || []).findIndex(function (r) { return r.id === editId; });
+    if (idx === -1) {
+      closeModal();
+      toast('Рецепт не найден');
+      render();
+      return;
+    }
+    const prev = state.myRecipes[idx];
+    state.myRecipes[idx] = Object.assign({}, prev, {
+      title: title,
+      emoji: (prev.cat === cat && prev.emoji) ? prev.emoji : myRecipeEmoji(cat),
+      cat: cat,
+      time: timeRaw ? Math.round(timeNum) : 0,
+      meals: ['завтрак', 'обед', 'ужин'],
+      ing: ing,
+      steps: steps,
+      mine: true
+    });
+    closeModal();
+    save();
+    render();
+    toast('Рецепт обновлён');
     return;
   }
 
@@ -3796,7 +3842,12 @@ function openDish(id, target) {
     targetNote +
     '<h4>Ингредиенты</h4><ul class="ing-list">' + ingHtml + '</ul>' +
     '<h4>Как готовить</h4><ol class="step-list">' + stepsHtml + '</ol>' +
-    (r.mine ? '<button type="button" class="account-link recipe-del-link" data-action="removeMyRecipeAsk" data-id="' + esc(id) + '">Удалить рецепт</button>' : '') +
+    (r.mine
+      ? '<div class="recipe-actions">' +
+          '<button type="button" class="btn btn-sm grow" data-action="editRecipe" data-id="' + esc(id) + '">' + uiIcon('edit', 'btn-ico') + ' Изменить</button>' +
+          '<button type="button" class="btn btn-sm btn-danger grow" data-action="removeMyRecipeAsk" data-id="' + esc(id) + '">' + uiIcon('trash', 'btn-ico') + ' Удалить</button>' +
+        '</div>'
+      : '') +
     '</div>' +
     '<div class="sheet-foot">' + foot + '</div>' +
   '</div>';
@@ -4077,6 +4128,8 @@ document.addEventListener('click', function (e) {
     restore(el.dataset.id);
   } else if (a === 'openRecipeForm') {
     openRecipeForm();
+  } else if (a === 'editRecipe') {
+    openRecipeForm(el.dataset.id);
   } else if (a === 'recCat') {
     selectRecipeCat(el);
   } else if (a === 'addIngRow') {
