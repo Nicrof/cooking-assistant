@@ -3648,6 +3648,37 @@ if (space === 'family' && fam && fam.info) {
   startFamilySync();
   syncFamily({ manual: true });
 }
+/* ВРЕМЕННО: показывает параметры окна на iPhone, чтобы понять причину полосы снизу */
+(function debugViewport() {
+  function show() {
+    let el = $('#vpDebug');
+    if (!el) { el = document.createElement('div'); el.id = 'vpDebug'; document.body.appendChild(el); }
+    const probe = function (css) {
+      const d = document.createElement('div');
+      d.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;visibility:hidden;' + css;
+      document.body.appendChild(d);
+      const r = d.getBoundingClientRect().height;
+      const cs = getComputedStyle(d);
+      const out = { h: Math.round(r), padTop: cs.paddingTop, padBottom: cs.paddingBottom };
+      d.remove();
+      return out;
+    };
+    const vh = probe('height:100vh');
+    const dvh = probe('height:100dvh');
+    const safe = probe('height:1px;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)');
+    const app = document.querySelector('.app').getBoundingClientRect();
+    const dm = window.matchMedia('(display-mode: standalone)').matches ? 's' : (window.matchMedia('(display-mode: fullscreen)').matches ? 'f' : 'b');
+    el.textContent = 'ih ' + Math.round(window.innerHeight) + ' vv ' + Math.round((window.visualViewport && window.visualViewport.height) || 0) +
+      ' sh ' + Math.round(screen.height) + ' ch ' + document.documentElement.clientHeight +
+      ' 100vh ' + vh.h + ' dvh ' + dvh.h + ' app ' + Math.round(app.height) +
+      ' st ' + safe.padTop + ' sb ' + safe.padBottom +
+      ' pwa ' + (document.documentElement.classList.contains('pwa') ? 1 : 0) + ' ns ' + (navigator.standalone === true ? 1 : 0) + ' dm ' + dm;
+  }
+  show();
+  setTimeout(show, 1200);
+  window.addEventListener('resize', function () { setTimeout(show, 100); });
+})();
+
 render();
 loadAuthSettings();
 if (location.hash && location.hash.indexOf('access_token=') !== -1) {

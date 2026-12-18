@@ -165,6 +165,36 @@ button { font-family: inherit; }
   }
 }
 
+/* То же самое по классу .pwa (ставится в index.html по navigator.standalone /
+   display-mode) — на случай, если медиазапрос display-mode на устройстве не срабатывает */
+html.pwa, html.pwa body { height: 100vh; }
+html.pwa { background: var(--bottom-fill); }
+html.pwa .app {
+  top: 0;
+  bottom: 0;
+  height: 100vh;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+/* временная диагностика для iPhone PWA */
+#vpDebug {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100px + env(safe-area-inset-bottom));
+  z-index: 999;
+  max-width: 96%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, .8);
+  color: #fff;
+  font: 600 10px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* ---------- шапка ---------- */
 
 .topbar {
