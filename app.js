@@ -3047,6 +3047,82 @@ function closeModal() {
   }, 220);
 }
 
+/* Свайп вниз по «ручке» или шапке шторки закрывает её (фон при этом не листается) */
+(function initSheetSwipe() {
+  const modal = $('#modal');
+  let drag = null;
+
+  function onStart(e) {
+    if (e.touches.length !== 1) return;
+    const target = e.target;
+    if (!target || !target.closest) return;
+    const grab = target.closest('.sheet-grab');
+    const head = target.closest('.sheet-head');
+    if (!grab && !head) return;
+    if (head && target.closest('button, a, input, select, textarea')) return;
+    const sheet = target.closest('.sheet');
+    if (!sheet) return;
+    const t = e.touches[0];
+    drag = { x: t.clientX, y: t.clientY, lastY: t.clientY, lastT: Date.now(), vy: 0, dy: 0, dragging: false, sheet: sheet };
+  }
+
+  function onMove(e) {
+    if (!drag || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - drag.x;
+    const dy = t.clientY - drag.y;
+    if (!drag.dragging) {
+      if (dy > 6 && dy > Math.abs(dx) * 1.2) {
+        drag.dragging = true;
+        drag.sheet.classList.add('dragging');
+        drag.sheet.style.transition = 'none';
+      } else if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+        drag = null; /* горизонтальный жест — не мешаем */
+        return;
+      } else {
+        return;
+      }
+    }
+    if (e.cancelable) e.preventDefault();
+    const now = Date.now();
+    const dt = now - drag.lastT;
+    if (dt > 0) drag.vy = (t.clientY - drag.lastY) / dt;
+    drag.lastY = t.clientY;
+    drag.lastT = now;
+    drag.dy = Math.max(0, dy);
+    const h = drag.sheet.offsetHeight || 520;
+    drag.sheet.style.transform = 'translateY(' + drag.dy + 'px)';
+    drag.sheet.style.opacity = String(Math.max(0.35, 1 - drag.dy / (h * 1.4)));
+  }
+
+  function onEnd() {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (!d.dragging) return;
+    const sheet = d.sheet;
+    const h = sheet.offsetHeight || 520;
+    sheet.classList.remove('dragging');
+    const fast = d.vy > 0.6 && d.dy > 24;
+    const far = d.dy > Math.min(140, h * 0.28);
+    if (fast || far) {
+      sheet.style.transition = 'transform .2s cubic-bezier(.4, 0, 1, 1), opacity .2s';
+      sheet.style.transform = 'translateY(' + (h + 60) + 'px)';
+      sheet.style.opacity = '0';
+      closeModal();
+    } else {
+      sheet.style.transform = '';
+      sheet.style.opacity = '';
+      sheet.style.transition = '';
+    }
+  }
+
+  modal.addEventListener('touchstart', onStart, { passive: true });
+  modal.addEventListener('touchmove', onMove, { passive: false });
+  modal.addEventListener('touchend', onEnd);
+  modal.addEventListener('touchcancel', onEnd);
+})();
+
 function openDish(id, target) {
   const r = byId(id);
   if (!r) return;

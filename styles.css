@@ -39,7 +39,7 @@
   --sheet-bottom: #f4e9da;
   --toast-bg: #4a3223;
   --toast-text: #fff6ea;
-  --scrim: rgba(43, 28, 18, .46);
+  --scrim: rgba(43, 28, 18, .3);
   --grad-accent: linear-gradient(135deg, #b9733f 0%, #8a5430 55%, #6f4326 100%);
   --grad-banner: linear-gradient(135deg, #6f452a 0%, #99603c 48%, #c08654 100%);
   --grad-tile: linear-gradient(145deg, rgba(176, 106, 58, .22), rgba(201, 138, 82, .08));
@@ -83,7 +83,7 @@
   --sheet-bottom: #18110c;
   --toast-bg: #f0dfc8;
   --toast-text: #2b1b11;
-  --scrim: rgba(0, 0, 0, .58);
+  --scrim: rgba(0, 0, 0, .4);
   --grad-accent: linear-gradient(135deg, #e2b283 0%, #cf9662 55%, #b97c4b 100%);
   --grad-banner: linear-gradient(135deg, #4f3220 0%, #8a5a39 48%, #c08a58 100%);
   --grad-tile: linear-gradient(145deg, rgba(215, 154, 98, .26), rgba(180, 118, 69, .12));
@@ -743,9 +743,10 @@ button { font-family: inherit; }
   position: absolute;
   inset: 0;
   background: var(--scrim);
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(2.5px);
   opacity: 0;
   transition: opacity .22s;
+  touch-action: none;
 }
 .modal.open .backdrop { opacity: 1; }
 
@@ -765,8 +766,11 @@ button { font-family: inherit; }
   opacity: .5;
   transition: transform .26s cubic-bezier(.2, .8, .2, 1), opacity .2s;
   box-shadow: 0 -20px 60px rgba(var(--shadow-rgb), .35);
+  will-change: transform;
 }
 .modal.open .sheet { transform: translateY(0); opacity: 1; }
+.sheet.dragging { transition: none; }
+.sheet.dragging .sheet-grab { background: rgba(var(--tint-rgb), .34); }
 
 @media (min-width: 560px) {
   .modal { padding-bottom: 20px; }
@@ -777,12 +781,25 @@ button { font-family: inherit; }
 }
 
 .sheet-grab {
+  position: relative;
   width: 40px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(var(--tint-rgb), .16);
+  background: rgba(var(--tint-rgb), .2);
   margin: 9px auto 4px;
   flex: 0 0 auto;
+  touch-action: none;
+  cursor: grab;
+  transition: background .15s;
+}
+/* увеличенная область касания для пальца вокруг «ручки» */
+.sheet-grab::after {
+  content: '';
+  position: absolute;
+  left: -40px;
+  right: -40px;
+  top: -16px;
+  bottom: -14px;
 }
 
 .sheet-head {
@@ -791,6 +808,7 @@ button { font-family: inherit; }
   gap: 12px;
   padding: 8px 18px 14px;
   flex: 0 0 auto;
+  touch-action: none;
 }
 .sheet-emoji {
   width: 58px;
@@ -831,6 +849,8 @@ button { font-family: inherit; }
 .sheet-body {
   padding: 0 18px 18px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
 }
 .sheet-body::-webkit-scrollbar { display: none; }
