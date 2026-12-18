@@ -3648,34 +3648,6 @@ if (space === 'family' && fam && fam.info) {
   startFamilySync();
   syncFamily({ manual: true });
 }
-/* В PWA с главного экрана iPhone высота окна иногда считается без нижней safe-area —
-   подтягиваем высоту корпуса к реально видимой области (visualViewport), чтобы
-   нижняя панель всегда была прижата к самому низу экрана */
-(function initStandaloneViewport() {
-  const standalone = (window.navigator.standalone === true) ||
-    !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-  if (!standalone) return;
-  let raf = 0;
-  function sync() {
-    raf = 0;
-    const vv = window.visualViewport;
-    const h = Math.round((vv && vv.height) || window.innerHeight || 0);
-    if (h > 0) document.documentElement.style.setProperty('--app-h', h + 'px');
-  }
-  function schedule() {
-    if (raf) return;
-    raf = requestAnimationFrame(sync);
-  }
-  sync();
-  window.addEventListener('resize', schedule);
-  window.addEventListener('orientationchange', function () { setTimeout(sync, 150); setTimeout(sync, 600); });
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', schedule);
-    window.visualViewport.addEventListener('scroll', schedule);
-  }
-})();
-
 render();
 loadAuthSettings();
 if (location.hash && location.hash.indexOf('access_token=') !== -1) {

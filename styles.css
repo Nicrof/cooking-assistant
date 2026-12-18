@@ -116,9 +116,8 @@ button { font-family: inherit; }
 /* ---------- корпус приложения ---------- */
 
 /* Корпус сам прибит к краям экрана (position: fixed + inset), а не через height:100%:
-   так на iPhone в PWA с главного экрана он занимает всю видимую высоту,
-   а нижняя панель всегда прижата к низу. В standalone-режиме высота ещё и
-   синхронизируется скриптом через visualViewport (см. initStandaloneViewport). */
+   так он занимает всю доступную высоту, а нижняя панель всегда прижата к низу.
+   Для PWA с главного экрана iPhone высота задаётся через 100vh (см. ниже). */
 .app {
   position: fixed;
   top: 0;
@@ -128,7 +127,7 @@ button { font-family: inherit; }
   margin: 0 auto;
   width: 100%;
   max-width: 440px;
-  height: var(--app-h, auto);
+  height: auto;
   display: flex;
   flex-direction: column;
   background: linear-gradient(180deg, var(--app-top) 0%, var(--app-mid) 42%, var(--app-bottom) 100%);
@@ -143,6 +142,20 @@ button { font-family: inherit; }
     border-radius: 34px;
     border: 1px solid var(--line);
     box-shadow: 0 40px 90px rgba(var(--shadow-rgb), .45), inset 0 1px 0 rgba(var(--tint-rgb), .04);
+  }
+}
+
+/* iOS PWA с главного экрана (black-translucent + viewport-fit=cover):
+   innerHeight/100%/dvh там меньше реального экрана на высоту «чёлки»,
+   и снизу остаётся пустая полоса. 100vh в standalone-режиме даёт полную высоту экрана. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .app {
+    top: 0;
+    bottom: 0;
+    height: 100vh;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
   }
 }
 
