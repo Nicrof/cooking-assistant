@@ -1481,6 +1481,9 @@ async function syncFamily(opt) {
         const before = JSON.stringify(myFam.members || []);
         if (before !== JSON.stringify(list)) {
           myFam.members = list;
+          const meId = famActorId();
+          const mineRow = list.filter(function (m) { return m && m.user_id === meId; })[0];
+          if (mineRow && mineRow.name) myFam.me = mineRow.name;
           persistFamily();
           refreshOpenFamilySheet();
         }
@@ -2781,6 +2784,7 @@ function openFamilySheet() {
       '</div>' +
       '<p class="ai-lead">Отправьте ссылку или код близким: пусть откроют приложение, введут код — и присоединятся. Меню, продукты и покупки у всех участников будут общими.</p>' +
       '<h4>Участники</h4><div class="fam-members">' + membersHtml + '</div>' +
+      '<button type="button" class="btn btn-sm btn-block fam-rename-btn" data-action="famRenameAsk">' + uiIcon('edit', 'btn-ico') + ' Изменить моё имя</button>' +
       '<div class="fam-rules"><b>Общее:</b> продукты, меню на неделю, покупки и «Не нравится».<br><b>Личное:</b> избранное, ключ ИИ и сам раздел «Моё» на этом телефоне.</div>' +
       (famClaimError ? '<div class="ai-error">' + esc(famClaimError) + '</div>' : '') +
       status +
@@ -2794,6 +2798,86 @@ function openFamilySheet() {
     '</div></div>';
   sheetSig = familySheetSig();
   showModal(html);
+}
+
+function currentFamMemberName() {
+  if (!fam) return '';
+  if (fam.me) return fam.me;
+  const meId = famActorId();
+  const mine = (fam.members || []).filter(function (m) { return m && m.user_id === meId; })[0];
+  return (mine && mine.name) || '';
+}
+
+function openFamRename() {
+  if (!fam || !fam.info) return;
+  const html = '<div class="backdrop" data-action="close"></div>' +
+    '<form class="sheet" id="famRenameSheet" autocomplete="off" novalidate>' +
+      '<div class="sheet-grab"></div>' +
+      '<div class="sheet-head"><div class="sheet-emoji">✏️</div>' +
+      '<div class="sheet-title"><h2>Изменить имя</h2><div class="dish-meta">' + esc(fam.info.name) + '</div></div>' +
+      '<button type="button" class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
+      '<div class="sheet-body">' +
+        '<div class="ai-error" id="famRenameError" hidden></div>' +
+        '<label class="field-label" for="famRenameInput">Как вас подписать в семье</label>' +
+        '<input class="field" id="famRenameInput" type="text" maxlength="24" autocomplete="off" placeholder="Например, папа" value="' + esc(currentFamMemberName()) + '" />' +
+        '<p class="ai-hint">Новое имя увидят все участники семьи.</p>' +
+      '</div>' +
+      '<div class="sheet-foot">' +
+        '<button type="button" class="btn grow" data-action="close">Отмена</button>' +
+        '<button type="submit" class="btn btn-primary grow">Сохранить имя</button>' +
+      '</div>' +
+    '</form>';
+  showModal(html);
+}
+
+async function saveFamRename() {
+  if (!fam || !fam.info || familyBusy) return;
+  const input = $('#famRenameInput');
+  const errEl = $('#famRenameError');
+  function showErr(msg) {
+    if (!errEl) return;
+    errEl.hidden = !msg;
+    errEl.textContent = msg || '';
+    if (msg) { try { errEl.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+  }
+  const name = (input ? input.value : '').trim().replace(/\s+/g, ' ').slice(0, 24);
+  if (!name) {
+    showErr('Введите имя.');
+    if (input) input.focus();
+    return;
+  }
+  if (name === (currentFamMemberName() || '')) { closeModal(); return; }
+
+  const submitBtn = document.querySelector('#famRenameSheet button[type="submit"]');
+  familyBusy = true;
+  showErr('');
+  if (submitBtn) { submitBtn.disabled = true; submitBtn.innerHTML = '<span class="spinner"></span>Сохраняем…'; }
+  try {
+    const res = await famRequest('/rest/v1/rpc/join_family', {
+      method: 'POST',
+      body: JSON.stringify({ p_code: fam.info.code, p_member_name: name })
+    });
+    if (!res.ok) throw await sbErrFrom(res, 'Не удалось изменить имя. Попробуйте ещё раз.');
+    const info = await res.json();
+    if (info && info.id && fam.info && info.id !== fam.info.id) {
+      /* на всякий случай: если сервер вернул другую семью — не применяем */
+      throw new Error('family_mismatch');
+    }
+    fam.me = name;
+    const meId = famActorId();
+    fam.members = (fam.members || []).map(function (m) {
+      return (m && m.user_id === meId) ? Object.assign({}, m, { name: name }) : m;
+    });
+    persistFamily();
+    familyBusy = false;
+    openFamilySheet();
+    syncFamily({ manual: true });
+    toast('Имя в семье изменено');
+  } catch (e) {
+    familyBusy = false;
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Сохранить имя'; }
+    showErr((e && e.userMessage) || 'Не удалось изменить имя. Проверьте связь и попробуйте ещё раз.');
+  }
 }
 
 function familySheetSig() {
@@ -4195,6 +4279,8 @@ document.addEventListener('click', function (e) {
     famJoinFlow();
   } else if (a === 'familyInfo') {
     openFamilySheet();
+  } else if (a === 'famRenameAsk') {
+    openFamRename();
   } else if (a === 'famShare') {
     shareFamily();
   } else if (a === 'famCopyCode') {
@@ -4273,6 +4359,8 @@ document.addEventListener('submit', function (e) {
     addShopExtra(input.value);
   } else if (e.target.id === 'recipeFormSheet') {
     saveMyRecipeForm();
+  } else if (e.target.id === 'famRenameSheet') {
+    saveFamRename();
   }
 });
 
