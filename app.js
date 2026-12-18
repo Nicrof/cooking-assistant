@@ -3711,23 +3711,34 @@ function myRecipesListHtml() {
   return '<div class="list">' + list.map(function (r) { return dishCard(r, {}); }).join('') + '</div>';
 }
 
+function recipeScopeIn() {
+  return space === 'family' ? '«Наших рецептах»' : '«Моих рецептах»';
+}
+
 function viewMyRecipes() {
+  const inFamily = space === 'family';
   const all = state.myRecipes || [];
-  let html = '<section class="hero small"><h1>Мои рецепты</h1>' +
-    '<p>Ваши собственные рецепты: они сохраняются в приложении, учитываются при подборе блюд (в том числе на завтрак), а недостающие ингредиенты попадают в покупки.</p></section>';
+  let html = '<section class="hero small"><h1>' + (inFamily ? 'Наши рецепты' : 'Мои рецепты') + '</h1>' +
+    '<p>' + (inFamily
+      ? 'Общие рецепты вашей семьи: их видят все участники, они учитываются при подборе блюд (в том числе на завтрак), а недостающие ингредиенты попадают в покупки.'
+      : 'Ваши собственные рецепты: они сохраняются в приложении, учитываются при подборе блюд (в том числе на завтрак), а недостающие ингредиенты попадают в покупки.') +
+    '</p></section>';
 
   html += '<button class="btn btn-primary btn-block recipe-add-btn" data-action="openRecipeForm">' + plusIcon('add-plus-ico') + ' Добавить рецепт</button>';
 
   if (!all.length) {
     html += '<div class="empty small"><div class="empty-emoji">📖</div>' +
-      '<div class="empty-title">Пока нет своих рецептов</div>' +
-      '<div class="empty-text">Нажмите «Добавить рецепт»: укажите название, категорию, ингредиенты и способ приготовления. Рецепт появится в подборе блюд, а его ингредиенты можно будет добавить в «Продукты».</div></div>';
+      '<div class="empty-title">' + (inFamily ? 'Пока нет общих рецептов' : 'Пока нет своих рецептов') + '</div>' +
+      '<div class="empty-text">' + (inFamily
+        ? 'Нажмите «Добавить рецепт»: он появится у всех участников семьи. Рецепт участвует в подборе блюд, а его ингредиенты можно добавить в «Продукты».'
+        : 'Нажмите «Добавить рецепт»: укажите название, категорию, ингредиенты и способ приготовления. Рецепт появится в подборе блюд, а его ингредиенты можно будет добавить в «Продукты».') +
+      '</div></div>';
     return html;
   }
 
   const shown = all.filter(function (r) { return myRecipeMatches(r, myRecipeSearch); }).length;
-  html += '<div class="recipe-search"><input id="mySearch" class="field" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск по названию или ингредиенту" value="' + esc(myRecipeSearch) + '" aria-label="Поиск по моим рецептам" /></div>';
-  html += '<div class="section-head"><span>Сохранённые рецепты</span><span class="count" id="myCount">' + shown + '</span></div>';
+  html += '<div class="recipe-search"><input id="mySearch" class="field" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск по названию или ингредиенту" value="' + esc(myRecipeSearch) + '" aria-label="' + (inFamily ? 'Поиск по нашим рецептам' : 'Поиск по моим рецептам') + '" /></div>';
+  html += '<div class="section-head"><span>' + (inFamily ? 'Рецепты семьи' : 'Сохранённые рецепты') + '</span><span class="count" id="myCount">' + shown + '</span></div>';
   html += '<div id="myRecipesList" class="recipe-list">' + myRecipesListHtml() + '</div>';
   return html;
 }
@@ -3788,7 +3799,7 @@ function openRecipeForm(editId) {
       '<div class="sheet-grab"></div>' +
       '<div class="sheet-head"><div class="sheet-emoji">' + (editing ? '✏️' : '📝') + '</div>' +
       '<div class="sheet-title"><h2>' + (editing ? 'Изменить рецепт' : 'Новый рецепт') + '</h2>' +
-      '<div class="dish-meta">' + (editing ? 'изменения сохранятся в «Моих рецептах»' : 'появится в «Моих рецептах» и в подборе блюд') + '</div></div>' +
+      '<div class="dish-meta">' + (editing ? 'изменения сохранятся в ' + recipeScopeIn() : 'появится в ' + recipeScopeIn() + ' и в подборе блюд') + '</div></div>' +
       '<button type="button" class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
       '<div class="sheet-body recipe-form-body">' +
         '<div class="ai-error" id="recError" hidden></div>' +
@@ -3929,7 +3940,7 @@ function saveMyRecipeForm() {
   }
 
   if ((state.myRecipes || []).some(function (r) { return r.id !== editId && norm(r.title) === norm(title); })) {
-    setRecipeError('Рецепт с таким названием уже есть в «Моих рецептах».');
+    setRecipeError('Рецепт с таким названием уже есть в ' + recipeScopeIn() + '.');
     if (titleEl) titleEl.focus();
     return;
   }
@@ -3995,7 +4006,7 @@ function openRemoveRecipeConfirm(id) {
     '<div class="sheet-head"><div class="sheet-emoji">🗑️</div>' +
     '<div class="sheet-title"><h2>Удалить рецепт?</h2><div class="dish-meta">' + esc(r.title) + '</div></div>' +
     '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
-    '<div class="sheet-body"><p class="ai-lead">Рецепт исчезнет из «Моих рецептов» и из подбора блюд. Если он стоит в меню, блюдо уберётся из меню.</p></div>' +
+    '<div class="sheet-body"><p class="ai-lead">Рецепт исчезнет из раздела ' + (space === 'family' ? '«Наши рецепты» (у всех участников семьи)' : '«Мои рецепты»') + ' и из подбора блюд. Если он стоит в меню, блюдо уберётся из меню.</p></div>' +
     '<div class="sheet-foot">' +
       '<button class="btn grow" data-action="close">Оставить</button>' +
       '<button class="btn btn-danger grow" data-action="removeMyRecipe" data-id="' + esc(id) + '">Удалить</button>' +
@@ -4389,10 +4400,15 @@ function renderPicker() {
 
 /* ---------- рендер ---------- */
 
+function tabLabel(t) {
+  if (t.id === 'mine') return space === 'family' ? 'Наши рецепты' : 'Мои рецепты';
+  return t.label;
+}
+
 function renderTabs() {
   $('#tabbar').innerHTML = TABS.map(function (t) {
     return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-action="tab" data-tab="' + t.id + '">' +
-      '<span class="ico">' + uiIcon(t.icon, 'tab-ico') + '</span><span class="tab-label">' + t.label + '</span></button>';
+      '<span class="ico">' + uiIcon(t.icon, 'tab-ico') + '</span><span class="tab-label">' + tabLabel(t) + '</span></button>';
   }).join('');
 }
 
