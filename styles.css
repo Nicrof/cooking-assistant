@@ -146,7 +146,8 @@ button { font-family: inherit; }
   padding: calc(16px + env(safe-area-inset-top)) 18px 14px;
 }
 
-.brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1 1 auto; }
+.brand-text { min-width: 0; }
 
 .logo {
   width: 42px;
@@ -162,7 +163,30 @@ button { font-family: inherit; }
 }
 
 .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -.2px; }
-.brand-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.brand-sub { font-size: 11.5px; line-height: 1.25; color: var(--muted); margin-top: 1px; }
+
+.topbar-right {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+.made-by {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .1px;
+  line-height: 1.1;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: opacity .14s, color .14s;
+  -webkit-tap-highlight-color: transparent;
+}
+.made-by span { color: var(--accent); font-weight: 800; }
+.made-by:hover { color: var(--text-soft); }
+.made-by:hover span { text-decoration: underline; text-underline-offset: 2px; }
+.made-by:active { opacity: .65; }
 
 .badge {
   font-size: 11px;
@@ -1858,6 +1882,9 @@ select.field {
 }
 
 @media (max-width: 380px) {
+  .topbar { gap: 8px; padding-left: 14px; padding-right: 14px; }
+  .brand-sub { font-size: 10.5px; }
+  .made-by { font-size: 10.5px; }
   .space-btn { padding: 6px 8px; font-size: 11.5px; gap: 4px; }
   .space-btn svg { width: 14px; height: 14px; flex-basis: 14px; }
   .space-right { gap: 5px; }
