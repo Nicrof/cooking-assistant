@@ -92,27 +92,21 @@
 }
 
 html, body {
-  height: 100%;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
   overscroll-behavior: none;
 }
+html { background: var(--app-bottom); }
 
 body {
   margin: 0;
-  /* фиксируем корень: на iPhone (особенно в PWA с главного экрана) страница не «прыгает»
-     и не утягивает нижнюю панель вкладок при прокрутке/резиновом отскоке */
-  position: fixed;
-  inset: 0;
-  width: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: var(--text);
   background:
     radial-gradient(920px 540px at 10% -12%, rgba(var(--accent-2-rgb), .11), transparent 62%),
     radial-gradient(780px 480px at 108% 0%, rgba(var(--accent-rgb), .11), transparent 58%),
     var(--bg-deep);
-  display: flex;
-  justify-content: center;
-  align-items: stretch;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
@@ -121,21 +115,31 @@ button { font-family: inherit; }
 
 /* ---------- корпус приложения ---------- */
 
+/* Корпус сам прибит к краям экрана (position: fixed + inset), а не через height:100%:
+   так на iPhone в PWA с главного экрана он занимает всю видимую высоту,
+   а нижняя панель всегда прижата к низу. В standalone-режиме высота ещё и
+   синхронизируется скриптом через visualViewport (см. initStandaloneViewport). */
 .app {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   width: 100%;
   max-width: 440px;
-  height: 100%;
+  height: var(--app-h, auto);
   display: flex;
   flex-direction: column;
   background: linear-gradient(180deg, var(--app-top) 0%, var(--app-mid) 42%, var(--app-bottom) 100%);
-  position: relative;
   overflow: hidden;
 }
 
 @media (min-width: 560px) {
-  body { padding: 20px; }
   .app {
-    height: 100%;
+    top: 20px;
+    bottom: 20px;
+    height: auto;
     border-radius: 34px;
     border: 1px solid var(--line);
     box-shadow: 0 40px 90px rgba(var(--shadow-rgb), .45), inset 0 1px 0 rgba(var(--tint-rgb), .04);
@@ -945,7 +949,7 @@ button { font-family: inherit; }
   gap: 1px;
   padding: 4px 2px 5px;
   border: 0;
-  border-radius: 22px;
+  border-radius: 18px;
   background: none;
   color: var(--muted);
   font-size: 10px;
