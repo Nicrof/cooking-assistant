@@ -187,6 +187,18 @@ function sanitizeState(s) {
     ? out.shopExtra.filter(function (x) { return typeof x === 'string' && x.trim(); })
     : [];
   if (!out.checked || typeof out.checked !== 'object' || Array.isArray(out.checked)) out.checked = {};
+  /* Старые отметки «куплено» переносим в продукты (в наличие) */
+  const legacyBought = Object.keys(out.checked).filter(function (k) { return !!out.checked[k]; });
+  if (legacyBought.length) {
+    legacyBought.forEach(function (k) {
+      if (!out.products.some(function (p) { return canon(p) === k; })) {
+        const manualName = out.shopExtra.filter(function (x) { return canon(x) === k; })[0];
+        out.products.push(manualName || k);
+      }
+    });
+    out.shopExtra = out.shopExtra.filter(function (x) { return !out.checked[canon(x)]; });
+    out.checked = {};
+  }
   if (!Array.isArray(out.aiRecipes)) out.aiRecipes = [];
   out.aiRecipes = out.aiRecipes.filter(okAIRecord);
   out.onlyQuick = !!out.onlyQuick;
@@ -2232,10 +2244,19 @@ function buyProduct(name) {
     state.products.push(n);
     changed = true;
   }
+  if (Array.isArray(state.shopExtra)) {
+    const beforeLen = state.shopExtra.length;
+    state.shopExtra = state.shopExtra.filter(function (x) { return canon(x) !== c; });
+    if (state.shopExtra.length !== beforeLen) changed = true;
+  }
+  if (state.checked && state.checked[c]) {
+    delete state.checked[c];
+    changed = true;
+  }
   if (!changed) return;
   save();
   render();
-  toast('Куплено · добавлено в наличие');
+  toast('Куплено · добавлено в «Продукты»');
 }
 
 function addExcluded(name) {
@@ -2341,10 +2362,18 @@ function removeFromPlan(id) {
   toast('Убрано из меню');
 }
 
+/* Отметка «куплено» в списке покупок: продукт переходит в «Продукты» (в наличие) */
 function toggleCheck(key) {
-  state.checked[key] = !state.checked[key];
-  save();
-  render();
+  const c = canon(key);
+  if (state.checked && state.checked[c]) {
+    delete state.checked[c];
+    save();
+    render();
+    return;
+  }
+  const items = allShopItems();
+  const item = items.filter(function (x) { return canon(x.name) === c; })[0];
+  buyProduct(item ? item.name : key);
 }
 
 function setTab(tab) {
@@ -2601,11 +2630,10 @@ function viewPlan() {
 
 function viewShop() {
   const items = allShopItems();
-  const done = items.filter(function (i) { return !!state.checked[canon(i.name)]; }).length;
 
   let html = '<section class="hero small"><h1>Список покупок</h1><p>' +
     (items.length
-      ? done + ' из ' + items.length + ' уже куплено'
+      ? 'Осталось купить: ' + items.length + ' · отметьте купленное — оно появится в «Продуктах»'
       : 'Продукты из меню и ваши покупки — в одном списке') +
     '</p></section>';
 
@@ -2623,8 +2651,6 @@ function viewShop() {
     return html;
   }
 
-  html += '<div class="bar wide"><i style="width:' + (done / items.length * 100) + '%"></i></div>';
-
   const groups = {};
   items.forEach(function (i) { (groups[i.cat] = groups[i.cat] || []).push(i); });
 
@@ -2633,10 +2659,9 @@ function viewShop() {
     html += '<div class="section"><div class="cat-label">' + c + '</div>';
     groups[c].forEach(function (i) {
       const key = canon(i.name);
-      const on = !!state.checked[key];
       html += '<div class="shop-line">' +
-        '<button class="shop-item' + (on ? ' done' : '') + '" data-action="check" data-key="' + esc(key) + '">' +
-        '<span class="checkbox">' + (on ? '✓' : '') + '</span>' +
+        '<button class="shop-item" data-action="check" data-key="' + esc(key) + '" title="Куплено — добавить в наличие">' +
+        '<span class="checkbox"></span>' +
         '<span class="shop-name">' + esc(i.name) + '</span>' +
         '<span class="shop-qty">' + esc(i.qty || (i.manual ? 'вручную' : '')) + '</span>' +
         '</button>' +
