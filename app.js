@@ -3,7 +3,7 @@
    - продукты и исключения;
    - меню на неделю: 7 дней × (обед + ужин), каждое блюдо — с мясом;
    - выбор блюда в слот (список «можно приготовить» + «докупить»);
-   - избранное, «не предлагать», список покупок.
+   - избранное, «не нравится», список покупок.
    ============================================================ */
 
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -1890,7 +1890,7 @@ function accountSheetHtml() {
       '<div class="sheet-body">' +
       '<div class="account-card"><div class="account-avatar">' + esc((email.trim().charAt(0) || '?').toUpperCase()) + '</div>' +
       '<div class="account-info"><b>' + esc(email) + '</b><small>Личные данные синхронизируются между устройствами</small></div></div>' +
-      '<p class="ai-lead">В аккаунте сохраняются продукты, меню на неделю, покупки, исключения, избранное, «Не предлагать» и блюда ИИ. При входе на другом устройстве они загрузятся автоматически. Ключ ИИ и семейный раздел настраиваются отдельно.</p>' +
+      '<p class="ai-lead">В аккаунте сохраняются продукты, меню на неделю, покупки, исключения, избранное, «Не нравится» и блюда ИИ. При входе на другом устройстве они загрузятся автоматически. Ключ ИИ и семейный раздел настраиваются отдельно.</p>' +
       status +
       '<p class="fam-tiny">После выхода личные данные на этом устройстве будут очищены — в аккаунте они останутся.</p>' +
       '</div>' +
@@ -2303,7 +2303,7 @@ function viewFamilyOnboard() {
   if (pendingInvite && !famDraft.code) famDraft.code = pendingInvite;
 
   let html = '<section class="hero small"><h1>Семейное меню</h1>' +
-    '<p>Общий раздел для семьи: продукты, меню на неделю, покупки и «Не предлагать» видны и редактируются на всех телефонах участников.</p></section>';
+    '<p>Общий раздел для семьи: продукты, меню на неделю, покупки и «Не нравится» видны и редактируются на всех телефонах участников.</p></section>';
 
   if (familyError) html += '<div class="ai-error" id="famError">' + esc(familyError) + '</div>';
 
@@ -2480,7 +2480,7 @@ function openFamilySheet() {
       '</div>' +
       '<p class="ai-lead">Отправьте ссылку или код близким: пусть откроют приложение, введут код — и присоединятся. Меню, продукты и покупки у всех участников будут общими.</p>' +
       '<h4>Участники</h4><div class="fam-members">' + membersHtml + '</div>' +
-      '<div class="fam-rules"><b>Общее:</b> продукты, меню на неделю, покупки и «Не предлагать».<br><b>Личное:</b> избранное, ключ ИИ и сам раздел «Моё» на этом телефоне.</div>' +
+      '<div class="fam-rules"><b>Общее:</b> продукты, меню на неделю, покупки и «Не нравится».<br><b>Личное:</b> избранное, ключ ИИ и сам раздел «Моё» на этом телефоне.</div>' +
       status +
       '<p class="fam-tiny">Вход анонимный — без почты и пароля. Если очистить данные браузера, устройство выйдет из семьи; присоединиться можно снова по коду.</p>' +
     '</div>' +
@@ -2721,7 +2721,7 @@ const TABS = [
   { id: 'plan', icon: 'plan', label: 'Меню' },
   { id: 'shop', icon: 'shop', label: 'Покупки' },
   { id: 'fav', icon: 'fav', label: 'Избранное' },
-  { id: 'bad', icon: 'bad', label: 'Не предлагать' }
+  { id: 'bad', icon: 'bad', label: 'Не нравится' }
 ];
 
 function emptyState(emoji, title, text, tab, label) {
@@ -3011,9 +3011,9 @@ function viewFav() {
 
 function viewBad() {
   if (!state.dislikes.length) {
-    return emptyState('👎', 'Здесь пусто', 'Блюда, которые вы отметили «Не предлагать», попадут сюда — и больше не будут предлагаться.', 'plan', 'К меню');
+    return emptyState('👎', 'Здесь пусто', 'Блюда, которые вы отметили «Не нравится», попадут сюда — и больше не будут предлагаться.', 'plan', 'К меню');
   }
-  return '<section class="hero small"><h1>Не предлагать</h1>' +
+  return '<section class="hero small"><h1>Не нравится</h1>' +
     '<p>Эти блюда больше не появятся в списке выбора. Можно вернуть любое обратно.</p></section>' +
     '<div class="list">' + state.dislikes.map(function (id) {
       const r = byId(id);
@@ -3149,7 +3149,7 @@ function openDish(id, target) {
   }).join('');
 
   let foot = '<button class="btn icon-btn' + (fav ? ' active' : '') + '" data-action="fav" data-id="' + id + '" aria-label="В избранное">' + uiIcon(fav ? 'favFill' : 'fav', 'btn-ico') + '</button>' +
-    '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + ' Не предлагать</button>';
+    '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + ' Не нравится</button>';
 
   if (openTarget) {
     if (inTarget) {
