@@ -1372,7 +1372,7 @@ function stopUserSync() {
 }
 
 function userAuthErr(status, d, mode) {
-  const raw = String((d && (d.error_code || d.code || d.msg || d.message || d.error_description || d.error)) || '');
+  const raw = String((d && [d.error_code, d.msg, d.message, d.error_description, d.error].filter(Boolean).join(' ')) || '');
   const low = raw.toLowerCase();
   let msg;
   if (/invalid login credentials|invalid_grant|invalid credentials/.test(low)) msg = 'Неверный email или пароль.';
@@ -1382,6 +1382,7 @@ function userAuthErr(status, d, mode) {
   else if (/email.*not.*confirmed|email_not_confirmed/.test(low)) msg = 'Email ещё не подтверждён. Введите код из письма или перейдите по ссылке из него.';
   else if (/email.*rate.*limit|over_email_send_rate_limit|email rate limit/.test(low)) msg = 'Превышен лимит отправки писем. Подождите немного и попробуйте снова.';
   else if (/rate limit|too many|over_.*rate/.test(low) || status === 429) msg = 'Слишком много попыток. Попробуйте чуть позже.';
+  else if (/sending.*email|confirmation email|unexpected_failure/.test(low)) msg = 'Не удалось отправить письмо с кодом — проверьте настройки почты (SMTP) в Supabase.';
   else if (status === 422) msg = 'Проверьте email и пароль (минимум 6 символов).';
   else msg = 'Сервис входа ответил ошибкой (' + status + '). Попробуйте ещё раз.';
   const e = new Error(raw || ('auth_' + status));
@@ -1676,7 +1677,7 @@ async function accountVerifyCode(email, token) {
   }
   try { data = await res.json(); } catch (e) { data = null; }
   if (!res.ok) {
-    const raw = String((data && (data.error_code || data.code || data.msg || data.message || data.error_description || data.error)) || '');
+    const raw = String((data && [data.error_code, data.msg, data.message, data.error_description, data.error].filter(Boolean).join(' ')) || '');
     const low = raw.toLowerCase();
     let msg;
     if (/expired|invalid|otp/.test(low) || res.status === 403 || res.status === 401) msg = 'Неверный или устаревший код. Проверьте код из письма или запросите новый.';
@@ -1711,7 +1712,7 @@ async function accountResendCode(email) {
   }
   try { data = await res.json(); } catch (e) { data = null; }
   if (!res.ok) {
-    const raw = String((data && (data.error_code || data.code || data.msg || data.message || data.error_description || data.error)) || '');
+    const raw = String((data && [data.error_code, data.msg, data.message, data.error_description, data.error].filter(Boolean).join(' ')) || '');
     const low = raw.toLowerCase();
     let msg;
     if (/rate limit|too many|security purposes/.test(low) || res.status === 429) {
