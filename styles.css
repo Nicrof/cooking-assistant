@@ -1985,9 +1985,7 @@ select.field {
   resize: vertical;
   font-family: inherit;
 }
-.my-rec-item { display: flex; flex-direction: column; gap: 6px; }
-.recipe-actions { display: flex; gap: 8px; margin-top: 12px; }
-.my-rec-item .recipe-actions { margin-top: 0; }
+.recipe-actions { display: flex; gap: 8px; margin-top: 14px; }
 .recipe-actions .btn { flex: 1 1 0; min-width: 0; }
 .recipe-actions .btn svg { width: 17px; height: 17px; }
 

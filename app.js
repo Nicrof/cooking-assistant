@@ -3362,13 +3362,7 @@ function myRecipesListHtml() {
       '<div class="empty-title">Ничего не найдено</div>' +
       '<div class="empty-text">Попробуйте изменить запрос — поиск идёт по названию, категории и ингредиентам.</div></div>';
   }
-  return '<div class="list">' + list.map(function (r) {
-    return '<div class="my-rec-item">' + dishCard(r, {}) +
-      '<div class="recipe-actions">' +
-        '<button type="button" class="btn btn-sm grow" data-action="editRecipe" data-id="' + esc(r.id) + '">' + uiIcon('edit', 'btn-ico') + ' Изменить</button>' +
-        '<button type="button" class="btn btn-sm btn-danger grow" data-action="removeMyRecipeAsk" data-id="' + esc(r.id) + '">' + uiIcon('trash', 'btn-ico') + ' Удалить</button>' +
-      '</div></div>';
-  }).join('') + '</div>';
+  return '<div class="list">' + list.map(function (r) { return dishCard(r, {}); }).join('') + '</div>';
 }
 
 function viewMyRecipes() {
