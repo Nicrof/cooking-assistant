@@ -7,7 +7,7 @@
    ============================================================ */
 
 const $ = (sel, root) => (root || document).querySelector(sel);
-const LS_KEY = 'recipeApp.v3';
+const LS_KEY = 'recipeApp.v4';
 const AI_KEY = 'recipeApp.ai.v1';
 
 /* ИИ-помощник: провайдеры и настройки (ключ хранится только на устройстве) */
@@ -82,14 +82,6 @@ function aiProviderShort() {
   const p = AI_PROVIDERS[aiConfig.provider];
   return p ? p.short : 'ИИ';
 }
-
-/* Демо-набор продуктов при первом запуске */
-const SEED_PRODUCTS = [
-  'курица', 'фарш', 'сосиски', 'яйца', 'картофель', 'лук', 'помидоры', 'сыр',
-  'морковь', 'капуста', 'молоко', 'чеснок', 'паста', 'рис', 'гречка',
-  'шампиньоны', 'огурец', 'сметана', 'кабачок', 'мука', 'сахар', 'творог',
-  'масло сливочное', 'бекон', 'томатная паста'
-];
 
 const DAYS = 7;
 const MEAL_SLOTS = [
@@ -2259,10 +2251,9 @@ function toast(msg) {
 /* ---------- старт ---------- */
 
 if (firstRun) {
-  myState.products = SEED_PRODUCTS.slice();
-  myState.tab = 'plan';
+  myState.tab = 'products';
   try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
-  if (space === 'my') { state = myState; activeTab = 'plan'; }
+  if (space === 'my') { state = myState; activeTab = 'products'; }
 }
 
 /* Переход по ссылке-приглашению: ?family=K7M2QX */
