@@ -945,7 +945,7 @@ button { font-family: inherit; }
   gap: 2px;
   padding: 4px 2px 5px;
   border: 0;
-  border-radius: 16px;
+  border-radius: 22px;
   background: none;
   color: var(--muted);
   font-size: 10px;
