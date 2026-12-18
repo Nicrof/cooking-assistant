@@ -1585,6 +1585,26 @@ function removeProduct(name) {
   render();
 }
 
+/* Отметить продукт из списка «докупить на день» купленным: сразу в наличие */
+function buyProduct(name) {
+  const n = String(name || '').trim();
+  if (!n) return;
+  const c = canon(n);
+  let changed = false;
+  if (state.excluded.some(function (x) { return canon(x) === c; })) {
+    state.excluded = state.excluded.filter(function (x) { return canon(x) !== c; });
+    changed = true;
+  }
+  if (!state.products.some(function (x) { return canon(x) === c; })) {
+    state.products.push(n);
+    changed = true;
+  }
+  if (!changed) return;
+  save();
+  render();
+  toast('Куплено · добавлено в наличие');
+}
+
 function addExcluded(name) {
   const n = String(name || '').trim();
   if (!n) return;
@@ -1930,8 +1950,11 @@ function viewPlan() {
         '<span>Докупить на этот день</span></div>' +
         '<div class="day-shop-list">' +
         dayShop.map(function (it) {
-          return '<span class="day-shop-item"><b>' + esc(it.name) + '</b>' +
-            (it.qty ? '<em>' + esc(it.qty) + '</em>' : '') + '</span>';
+          return '<button class="day-shop-item" type="button" data-action="buyProduct" data-name="' + esc(it.name) + '" ' +
+            'aria-label="Купить и добавить в наличие: ' + esc(it.name) + '" title="Купить и добавить в наличие">' +
+            '<span class="day-shop-check" aria-hidden="true">' + plusIcon('day-shop-plus') + '</span>' +
+            '<b>' + esc(it.name) + '</b>' +
+            (it.qty ? '<em>' + esc(it.qty) + '</em>' : '') + '</button>';
         }).join('') +
         '</div></div>';
     }
@@ -2347,6 +2370,8 @@ document.addEventListener('click', function (e) {
     setTab('plan');
   } else if (a === 'addProduct') {
     addProduct(el.dataset.name);
+  } else if (a === 'buyProduct') {
+    buyProduct(el.dataset.name);
   } else if (a === 'removeProduct') {
     removeProduct(el.dataset.name);
   } else if (a === 'addExcluded') {

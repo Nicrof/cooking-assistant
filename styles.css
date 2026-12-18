@@ -1205,18 +1205,35 @@ button { font-family: inherit; }
 .day-shop-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .day-shop-item {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
-  padding: 5px 9px;
+  padding: 5px 10px 5px 6px;
   border-radius: 999px;
   background: var(--surface);
   border: 1px solid var(--line);
   color: var(--text);
+  font-family: inherit;
   font-size: 12px;
   font-weight: 650;
   line-height: 1.2;
+  cursor: pointer;
+  text-align: left;
+  transition: transform .12s, border-color .14s, background .14s;
 }
+.day-shop-item:active { transform: scale(.955); border-color: rgba(var(--accent-rgb), .5); background: var(--surface-2); }
 .day-shop-item em { font-style: normal; font-weight: 500; font-size: 11px; color: var(--muted); }
+.day-shop-check {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(var(--accent-rgb), .16);
+  border: 1px solid rgba(var(--accent-rgb), .3);
+  color: var(--accent-ink);
+}
+.day-shop-check svg { width: 10px; height: 10px; display: block; pointer-events: none; }
 
 /* несколько блюд в одном приёме пищи */
 .meal-dishes { display: flex; flex-direction: column; gap: 8px; }
