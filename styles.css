@@ -39,7 +39,7 @@
   --sheet-bottom: #f4e9da;
   --toast-bg: #4a3223;
   --toast-text: #fff6ea;
-  --scrim: rgba(43, 28, 18, .3);
+  --scrim: rgba(43, 28, 18, .46);
   --grad-accent: linear-gradient(135deg, #b9733f 0%, #8a5430 55%, #6f4326 100%);
   --grad-banner: linear-gradient(135deg, #6f452a 0%, #99603c 48%, #c08654 100%);
   --grad-tile: linear-gradient(145deg, rgba(176, 106, 58, .22), rgba(201, 138, 82, .08));
@@ -83,7 +83,7 @@
   --sheet-bottom: #18110c;
   --toast-bg: #f0dfc8;
   --toast-text: #2b1b11;
-  --scrim: rgba(0, 0, 0, .4);
+  --scrim: rgba(0, 0, 0, .58);
   --grad-accent: linear-gradient(135deg, #e2b283 0%, #cf9662 55%, #b97c4b 100%);
   --grad-banner: linear-gradient(135deg, #4f3220 0%, #8a5a39 48%, #c08a58 100%);
   --grad-tile: linear-gradient(145deg, rgba(215, 154, 98, .26), rgba(180, 118, 69, .12));
@@ -753,7 +753,7 @@ button { font-family: inherit; }
   position: absolute;
   inset: 0;
   background: var(--scrim);
-  backdrop-filter: blur(2.5px);
+  backdrop-filter: blur(3px);
   opacity: 0;
   transition: opacity .22s;
   touch-action: none;
@@ -927,7 +927,7 @@ button { font-family: inherit; }
   grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-  background: rgba(var(--chrome-rgb), .94);
+  background: rgba(var(--chrome-rgb), .8);
   backdrop-filter: blur(20px);
   border-top: 1px solid rgba(var(--tint-rgb), .07);
   transform: translateZ(0);
