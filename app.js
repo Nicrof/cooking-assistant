@@ -48,10 +48,10 @@ const AI_SYSTEM = [
   'Правила:',
   '1. Блюдо должно быть домашним, понятным и обязательно с мясом (курица, фарш, говядина, свинина, индейка, баранина, телятина, утка, сосиски, колбаса, ветчина, бекон или печень) — мясо обязательно укажи в ingredients.',
   '2. НЕ используй продукты из списка excluded_products.',
-  '3. Учитывай meal (обед или ужин) и max_minutes: если max_minutes указан, time_minutes не должен его превышать.',
+  '3. Учитывай meal (завтрак, обед или ужин) и max_minutes: если max_minutes указан, time_minutes не должен его превышать.',
   '4. Старайся брать большинство продуктов из user_products, но можно добавить 1–3 продукта на докупку.',
   '5. Названия продуктов пиши стандартно, в именительном падеже, по-русски: «курица», «фарш», «картофель», «лук», «помидоры», «сыр», «рис», «паста», «морковь», «чеснок», «сметана», «сливки», «томатная паста», «соевый соус», «масло сливочное», «яйца».',
-  '6. category — одно из: «Основное», «Суп», «Салат», «Закуска». time_minutes — целое 10–120, servings — целое 1–6, kcal — целое число калорий на порцию.',
+  '6. category — одно из: «Основное», «Суп», «Салат», «Завтрак», «Закуска». time_minutes — целое 10–120, servings — целое 1–6, kcal — целое число калорий на порцию.',
   '7. steps — от 3 до 6 коротких шагов, каждый — одно простое предложение.',
   '8. Не повторяй блюда из avoid_dish_titles и не делай почти такие же.'
 ].join('\n');
@@ -85,6 +85,7 @@ function aiProviderShort() {
 
 const DAYS = 7;
 const MEAL_SLOTS = [
+  { key: 'breakfast', label: 'Завтрак' },
   { key: 'lunch', label: 'Обед' },
   { key: 'dinner', label: 'Ужин' }
 ];
@@ -119,7 +120,7 @@ function catTag(cat) {
 
 function emptyPlan() {
   const p = [];
-  for (let i = 0; i < DAYS; i++) p.push({ lunch: [], dinner: [] });
+  for (let i = 0; i < DAYS; i++) p.push({ breakfast: [], lunch: [], dinner: [] });
   return p;
 }
 
@@ -153,6 +154,7 @@ function normalizePlan(p) {
   if (!Array.isArray(p) || p.length !== DAYS) return emptyPlan();
   return p.map(function (d) {
     return {
+      breakfast: planSlotArray(d && d.breakfast),
       lunch: planSlotArray(d && d.lunch),
       dinner: planSlotArray(d && d.dinner)
     };
@@ -260,7 +262,11 @@ function plural(n, one, few, many) {
 }
 
 function mealLabel(key) {
-  return key === 'lunch' ? 'Обед' : 'Ужин';
+  return key === 'breakfast' ? 'Завтрак' : (key === 'lunch' ? 'Обед' : 'Ужин');
+}
+
+function mealNameOf(key) {
+  return key === 'breakfast' ? 'завтрак' : (key === 'lunch' ? 'обед' : 'ужин');
 }
 
 /* ---------- продукты ---------- */
@@ -327,7 +333,7 @@ function slotIds(day, meal) {
 }
 
 function setSlotIds(day, meal, ids) {
-  if (!state.plan[day]) state.plan[day] = { lunch: [], dinner: [] };
+  if (!state.plan[day]) state.plan[day] = { breakfast: [], lunch: [], dinner: [] };
   state.plan[day][meal] = planSlotArray(ids);
 }
 
@@ -366,17 +372,18 @@ function filledCount() {
   return n;
 }
 
-/* На сколько полных дней (обед + ужин) хватит блюд из продуктов */
+/* На сколько полных дней (завтрак + обед + ужин) хватит блюд из продуктов */
 function potentialDays() {
   const ready = pool().filter(function (r) { return info(r).cookable; });
+  const breakfasts = ready.filter(function (r) { return mealsOf(r).indexOf('завтрак') !== -1; }).length;
   const lunches = ready.filter(function (r) { return mealsOf(r).indexOf('обед') !== -1; }).length;
   const dinners = ready.filter(function (r) { return mealsOf(r).indexOf('ужин') !== -1; }).length;
-  return Math.max(0, Math.min(DAYS, lunches, dinners, Math.floor(ready.length / 2)));
+  return Math.max(0, Math.min(DAYS, breakfasts, lunches, dinners, Math.floor(ready.length / 3)));
 }
 
 /* Блюда для списка выбора в конкретный приём пищи */
 function pickerDishes(mealKey) {
-  const mealName = mealKey === 'lunch' ? 'обед' : 'ужин';
+  const mealName = mealNameOf(mealKey);
   let list = pool().filter(function (r) { return mealsOf(r).indexOf(mealName) !== -1; });
   if (state.onlyQuick) list = list.filter(function (r) { return r.time <= 30; });
 
@@ -437,7 +444,7 @@ function aiHttpError(status) {
 }
 
 function buildAIPrompt(mealKey, lastProblem) {
-  const mealName = mealKey === 'lunch' ? 'обед' : 'ужин';
+  const mealName = mealNameOf(mealKey);
   const avoid = [];
   filledIds().forEach(function (id) { const r = byId(id); if (r) avoid.push(r.title); });
   state.aiRecipes.forEach(function (r) { avoid.push(r.title); });
@@ -614,6 +621,7 @@ function normalizeAIDish(obj) {
   let cat = 'Основное';
   if (catRaw.indexOf('суп') !== -1) cat = 'Суп';
   else if (catRaw.indexOf('салат') !== -1) cat = 'Салат';
+  else if (catRaw.indexOf('завтрак') !== -1) cat = 'Завтрак';
   else if (catRaw.indexOf('закус') !== -1) cat = 'Закуска';
 
   const num = function (v, def, min, max) {
@@ -713,7 +721,7 @@ function aiBoxHtml() {
   const loading = !!p.aiLoading;
   const err = p.aiError;
   const ready = aiReady();
-  const mealWord = p.meal === 'lunch' ? 'обед' : 'ужин';
+  const mealWord = mealNameOf(p.meal);
 
   let html = '<div class="ai-box">' +
     '<div class="ai-box-head"><span class="ai-spark">✨</span><div><b>Не хватает вариантов?</b>' +
@@ -1765,7 +1773,7 @@ function viewProducts() {
 
   let html = '';
   html += '<section class="hero"><h1>Что у вас есть?</h1>' +
-    '<p>Добавьте продукты из холодильника и шкафа — а потом выберете блюда в меню: обед и ужин каждый день.</p></section>';
+    '<p>Добавьте продукты из холодильника и шкафа — а потом выберете блюда в меню: завтрак, обед и ужин каждый день.</p></section>';
 
   html += '<form class="add-row" id="addForm" autocomplete="off">' +
     '<input id="prodInput" list="prodList" placeholder="Например, курица" />' +
@@ -1832,7 +1840,7 @@ function viewPlan() {
   if (filled === totalSlots) note = 'Полная неделя собрана — приятной готовки!';
   else if (!possible) note = 'Добавьте продукты или мясо — и появятся блюда для выбора.';
   else if (possible < DAYS) note = 'Продуктов хватает на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') + '. Остальные блюда можно выбрать с докупкой — они попадут в «Покупки».';
-  else note = 'Нажмите на «Обед» или «Ужин» и выберите блюдо — в один приём можно добавить несколько, например суп, основное и салат.';
+  else note = 'Нажмите на «Завтрак», «Обед» или «Ужин» и выберите блюдо — в один приём можно добавить несколько, например суп, основное и салат.';
 
   let html = '<div class="banner">' +
     '<div class="banner-top"><div><div class="banner-kicker">Меню на неделю</div>' +
