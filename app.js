@@ -250,7 +250,7 @@ let accountMode = 'login';
 let accountError = '';
 let accountNotice = '';
 let accountBusy = false;
-let accountDraft = { email: '', pass: '' };
+let accountDraft = { email: '', pass: '', code: '' };
 
 /* ---------- тема оформления: светлая (бежевая) / тёмная (коричневая) ---------- */
 const THEME_KEY = 'recipeApp.theme.v1';
@@ -1379,7 +1379,8 @@ function userAuthErr(status, d, mode) {
   else if (/already registered|already exists|user_already_exists/.test(low)) msg = 'Аккаунт с таким email уже существует. Нажмите «Войти».';
   else if (/password.*(short|length|weak)|weak_password/.test(low)) msg = 'Пароль слишком короткий — минимум 6 символов.';
   else if (/email.*(invalid|format)|validation_failed|unable to validate email/.test(low)) msg = 'Проверьте правильность email.';
-  else if (/email.*not.*confirmed|email_not_confirmed/.test(low)) msg = 'Email ещё не подтверждён. Перейдите по ссылке из письма и войдите снова.';
+  else if (/email.*not.*confirmed|email_not_confirmed/.test(low)) msg = 'Email ещё не подтверждён. Введите код из письма или перейдите по ссылке из него.';
+  else if (/email.*rate.*limit|over_email_send_rate_limit|email rate limit/.test(low)) msg = 'Превышен лимит отправки писем. Подождите немного и попробуйте снова.';
   else if (/rate limit|too many|over_.*rate/.test(low) || status === 429) msg = 'Слишком много попыток. Попробуйте чуть позже.';
   else if (status === 422) msg = 'Проверьте email и пароль (минимум 6 символов).';
   else msg = 'Сервис входа ответил ошибкой (' + status + '). Попробуйте ещё раз.';
@@ -1639,12 +1640,14 @@ async function accountRegister(email, password) {
   if (!res.ok) throw userAuthErr(res.status, data, 'register');
   const authData = (data && data.access_token) ? data : (data && data.session && data.session.access_token ? data.session : null);
   if (!authData) {
-    if (data && data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    /* Supabase может вернуть объект пользователя как есть или обёрнутым в { user } */
+    const u = data && (data.user || (data.id ? data : null));
+    if (u && Array.isArray(u.identities) && u.identities.length === 0) {
       const e = new Error('already');
-      e.userMessage = 'Аккаунт с таким email уже существует. Нажмите «Войти».';
+      e.userMessage = 'Аккаунт с таким email уже существует. Нажмите «Войти» — или подтвердите почту кодом из письма.';
       throw e;
     }
-    if (data && data.user) {
+    if (u) {
       /* Подтверждение почты включено: аккаунт создан, но сессии ещё нет */
       return 'confirm';
     }
@@ -1655,6 +1658,70 @@ async function accountRegister(email, password) {
   setUserSessionFromAuth(authData, email);
   await afterUserAuth();
   return 'ok';
+}
+
+/* Подтверждение почты 6-значным кодом из письма (Supabase: type = signup) */
+async function accountVerifyCode(email, token) {
+  let res, data;
+  try {
+    res = await fetch(SB_URL + '/auth/v1/verify', {
+      method: 'POST',
+      headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'signup', email: email, token: token })
+    });
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет и попробуйте ещё раз.';
+    throw err;
+  }
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    const raw = String((data && (data.error_code || data.code || data.msg || data.message || data.error_description || data.error)) || '');
+    const low = raw.toLowerCase();
+    let msg;
+    if (/expired|invalid|otp/.test(low) || res.status === 403 || res.status === 401) msg = 'Неверный или устаревший код. Проверьте код из письма или запросите новый.';
+    else if (/rate limit|too many/.test(low) || res.status === 429) msg = 'Слишком много попыток. Подождите минуту и попробуйте снова.';
+    else msg = 'Не удалось подтвердить код (' + res.status + '). Попробуйте ещё раз.';
+    const e = new Error(raw || ('verify_' + res.status));
+    e.userMessage = msg;
+    throw e;
+  }
+  if (!data || !data.access_token) {
+    const e = new Error('verify');
+    e.userMessage = 'Не удалось подтвердить почту. Попробуйте войти с паролем.';
+    throw e;
+  }
+  setUserSessionFromAuth(data, email);
+  await afterUserAuth();
+}
+
+async function accountResendCode(email) {
+  const redirect = location.origin + location.pathname;
+  let res, data = null;
+  try {
+    res = await fetch(SB_URL + '/auth/v1/resend?redirect_to=' + encodeURIComponent(redirect), {
+      method: 'POST',
+      headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'signup', email: email })
+    });
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет и попробуйте ещё раз.';
+    throw err;
+  }
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    const raw = String((data && (data.error_code || data.code || data.msg || data.message || data.error_description || data.error)) || '');
+    const low = raw.toLowerCase();
+    let msg;
+    if (/rate limit|too many|security purposes/.test(low) || res.status === 429) {
+      const sec = raw.match(/(\d+)\s*seconds?/);
+      msg = 'Новое письмо пока отправить нельзя' + (sec ? ' — попробуйте через ' + sec[1] + ' сек.' : '. Подождите немного и попробуйте снова.');
+    } else msg = 'Не удалось отправить код (' + res.status + '). Попробуйте ещё раз.';
+    const e = new Error(raw || ('resend_' + res.status));
+    e.userMessage = msg;
+    throw e;
+  }
 }
 
 async function accountLogin(email, password) {
@@ -1719,15 +1786,36 @@ function accountSheetHtml() {
       '<button class="btn grow" data-action="close">Закрыть</button>' +
       '</div></div>';
   }
+  const isCode = accountMode === 'code';
   const isReg = accountMode === 'register';
   const note = accountNotice ? '<div class="account-notice">' + esc(accountNotice) + '</div>' : '';
   const err = accountError ? '<div class="ai-error">' + esc(accountError) + '</div>' : '';
-  return '<div class="backdrop" data-action="close"></div><div class="sheet" id="accountSheet">' +
+  const head = '<div class="backdrop" data-action="close"></div><div class="sheet" id="accountSheet">' +
     '<div class="sheet-grab"></div>' +
-    '<div class="sheet-head"><div class="sheet-emoji">👤</div>' +
-    '<div class="sheet-title"><h2>' + (isReg ? 'Регистрация' : 'Вход в аккаунт') + '</h2>' +
-    '<div class="dish-meta">чтобы данные были на всех устройствах</div></div>' +
-    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">' + (isCode ? '📨' : '👤') + '</div>' +
+    '<div class="sheet-title"><h2>' + (isCode ? 'Подтверждение почты' : (isReg ? 'Регистрация' : 'Вход в аккаунт')) + '</h2>' +
+    '<div class="dish-meta">' + (isCode ? 'код из письма' : 'чтобы данные были на всех устройствах') + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>';
+
+  if (isCode) {
+    return head +
+      '<div class="sheet-body">' +
+      '<p class="ai-lead">Введите email, на который регистрировались, и 6-значный код из письма. Если письма нет — нажмите «Ещё раз», придёт новое.</p>' +
+      note + err +
+      '<label class="field-label" for="accEmail">Email</label>' +
+      '<input id="accEmail" class="field" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" value="' + esc(accountDraft.email) + '" />' +
+      '<label class="field-label" for="accCode">Код из письма</label>' +
+      '<input id="accCode" class="field account-code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" value="' + esc(accountDraft.code) + '" />' +
+      '<p class="ai-hint">Письма нет? Проверьте папку «Спам» или нажмите «Ещё раз». Уже подтвердили почту? <button type="button" class="account-link" data-action="accountTab" data-mode="login">Войти с паролем</button>.</p>' +
+      '</div>' +
+      '<div class="sheet-foot">' +
+      '<button class="btn grow" data-action="accountResend"' + (accountBusy ? ' disabled' : '') + '>Ещё раз</button>' +
+      '<button class="btn btn-primary grow" data-action="accountSubmit"' + (accountBusy ? ' disabled' : '') + '>' +
+      (accountBusy ? '<span class="spinner"></span>Проверяем…' : 'Подтвердить код') +
+      '</button></div></div>';
+  }
+
+  return head +
     '<div class="sheet-body">' +
     '<p class="ai-lead">Приложением можно пользоваться и без регистрации — тогда всё хранится только на этом устройстве. А с аккаунтом продукты, меню, покупки и избранное сохранятся в облаке и будут доступны на телефоне и компьютере.</p>' +
     '<div class="account-tabs">' +
@@ -1739,7 +1827,9 @@ function accountSheetHtml() {
     '<input id="accEmail" class="field" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" value="' + esc(accountDraft.email) + '" />' +
     '<label class="field-label" for="accPass">Пароль</label>' +
     '<input id="accPass" class="field" type="password" autocomplete="' + (isReg ? 'new-password' : 'current-password') + '" placeholder="Минимум 6 символов" value="' + esc(accountDraft.pass) + '" />' +
-    (isReg ? '<p class="ai-hint">Пароль — минимум 6 символов. После регистрации придёт письмо для подтверждения почты — перейдите по ссылке из него и войдите.</p>' : '') +
+    (isReg
+      ? '<p class="ai-hint">Пароль — минимум 6 символов. После регистрации на почту придёт письмо с 6-значным кодом — введите его в приложении.</p>'
+      : '<p class="ai-hint">Не подтвердили почту после регистрации? <button type="button" class="account-link" data-action="accountTab" data-mode="code">Ввести код из письма</button></p>') +
     '</div>' +
     '<div class="sheet-foot"><button class="btn btn-primary btn-block" data-action="accountSubmit"' + (accountBusy ? ' disabled' : '') + '>' +
     (accountBusy ? '<span class="spinner"></span>' + (isReg ? 'Создаём аккаунт…' : 'Входим…') : (isReg ? 'Зарегистрироваться' : 'Войти')) +
@@ -1751,6 +1841,7 @@ function openAccountSheet(mode) {
   accountError = '';
   accountNotice = '';
   accountBusy = false;
+  accountDraft.code = '';
   showModal(accountSheetHtml());
 }
 
@@ -1778,11 +1869,43 @@ async function accountSubmit() {
   if (accountBusy) return;
   const email = ($('#accEmail') ? $('#accEmail').value : '').trim().toLowerCase();
   const pass = $('#accPass') ? $('#accPass').value : '';
+  const code = $('#accCode') ? $('#accCode').value.replace(/\D/g, '') : '';
   accountDraft.email = email;
-  accountDraft.pass = pass;
+  if ($('#accPass')) accountDraft.pass = pass;
+  accountDraft.code = code;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     accountError = 'Введите корректный email.';
     refreshOpenAccountSheet();
+    return;
+  }
+  if (accountMode === 'code') {
+    if (!/^\d{6}$/.test(code)) {
+      accountError = 'Введите 6-значный код из письма.';
+      refreshOpenAccountSheet();
+      return;
+    }
+    accountBusy = true;
+    accountError = '';
+    accountNotice = '';
+    refreshOpenAccountSheet();
+    try {
+      await accountVerifyCode(email, code);
+      accountBusy = false;
+      accountDraft = { email: '', pass: '', code: '' };
+      closeModal();
+      renderSpaceBar();
+      if (space === 'my') render();
+      if (userSyncError) {
+        openAccountSheet('profile');
+        toast('Почта подтверждена · синхронизация не настроена');
+      } else {
+        toast('Почта подтверждена · данные сохранены в аккаунте');
+      }
+    } catch (e) {
+      accountBusy = false;
+      accountError = (e && e.userMessage) || 'Не удалось подтвердить код. Попробуйте ещё раз.';
+      refreshOpenAccountSheet();
+    }
     return;
   }
   if (pass.length < 6) {
@@ -1801,13 +1924,16 @@ async function accountSubmit() {
     else await accountLogin(email, pass);
     accountBusy = false;
     if (res === 'confirm') {
-      accountMode = 'login';
-      accountNotice = 'Аккаунт создан! Мы отправили письмо для подтверждения на ' + email + '. Перейдите по ссылке из письма — после подтверждения войдите в аккаунт. Письма нет? Проверьте папку «Спам».';
-      accountDraft = { email: email, pass: '' };
+      accountMode = 'code';
+      accountNotice = 'Аккаунт создан! Мы отправили на ' + email + ' письмо с 6-значным кодом подтверждения.';
+      accountDraft = { email: email, pass: '', code: '' };
       refreshOpenAccountSheet();
+      const ci = $('#accCode');
+      if (ci) ci.focus();
+      toast('Код отправлен на почту');
       return;
     }
-    accountDraft = { email: '', pass: '' };
+    accountDraft = { email: '', pass: '', code: '' };
     closeModal();
     renderSpaceBar();
     if (space === 'my') render();
@@ -1820,6 +1946,33 @@ async function accountSubmit() {
   } catch (e) {
     accountBusy = false;
     accountError = (e && e.userMessage) || 'Не удалось выполнить вход. Попробуйте ещё раз.';
+    refreshOpenAccountSheet();
+  }
+}
+
+async function accountResendSubmit() {
+  if (accountBusy) return;
+  const email = ($('#accEmail') ? $('#accEmail').value : '').trim().toLowerCase();
+  accountDraft.email = email;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    accountError = 'Введите корректный email.';
+    refreshOpenAccountSheet();
+    return;
+  }
+  accountBusy = true;
+  accountError = '';
+  accountNotice = '';
+  refreshOpenAccountSheet();
+  try {
+    await accountResendCode(email);
+    accountBusy = false;
+    accountDraft.code = '';
+    accountNotice = 'Код отправлен ещё раз на ' + email + '. Проверьте почту и папку «Спам».';
+    refreshOpenAccountSheet();
+    toast('Код отправлен ещё раз');
+  } catch (e) {
+    accountBusy = false;
+    accountError = (e && e.userMessage) || 'Не удалось отправить код. Попробуйте ещё раз.';
     refreshOpenAccountSheet();
   }
 }
@@ -3158,12 +3311,14 @@ document.addEventListener('click', function (e) {
   } else if (a === 'account') {
     openAccountSheet();
   } else if (a === 'accountTab') {
-    accountMode = el.dataset.mode === 'register' ? 'register' : 'login';
+    accountMode = el.dataset.mode === 'register' ? 'register' : (el.dataset.mode === 'code' ? 'code' : 'login');
     accountError = '';
     accountNotice = '';
     showModal(accountSheetHtml());
   } else if (a === 'accountSubmit') {
     accountSubmit();
+  } else if (a === 'accountResend') {
+    accountResendSubmit();
   } else if (a === 'accountLogoutAsk') {
     openAccountLogoutConfirm();
   } else if (a === 'accountLogout') {
@@ -3204,6 +3359,10 @@ document.addEventListener('input', function (e) {
     accountDraft.email = t.value;
   } else if (t.id === 'accPass') {
     accountDraft.pass = t.value;
+  } else if (t.id === 'accCode') {
+    const v = t.value.replace(/\D/g, '').slice(0, 6);
+    if (t.value !== v) t.value = v;
+    accountDraft.code = v;
   }
 });
 
