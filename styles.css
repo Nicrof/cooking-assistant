@@ -166,22 +166,6 @@ html.pwa .app {
   box-shadow: none;
 }
 
-/* временная диагностика для iPhone PWA */
-#vpDebug {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(100px + env(safe-area-inset-bottom));
-  z-index: 999;
-  max-width: 96%;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, .8);
-  color: #fff;
-  font: 600 10px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  text-align: center;
-  pointer-events: none;
-}
 
 /* ---------- шапка ---------- */
 
