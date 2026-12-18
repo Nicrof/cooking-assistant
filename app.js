@@ -1,0 +1,2284 @@
+/* ============================================================
+   Логика приложения:
+   - продукты и исключения;
+   - меню на неделю: 7 дней × (обед + ужин), каждое блюдо — с мясом;
+   - выбор блюда в слот (список «можно приготовить» + «докупить»);
+   - избранное, «не то», список покупок.
+   ============================================================ */
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const LS_KEY = 'recipeApp.v3';
+const AI_KEY = 'recipeApp.ai.v1';
+
+/* ИИ-помощник: провайдеры и настройки (ключ хранится только на устройстве) */
+const AI_PROVIDERS = {
+  gemini: {
+    label: 'Google Gemini (бесплатный ключ)',
+    short: 'Google Gemini',
+    model: 'gemini-3.8-flash',
+    hint: 'Ключ: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — вход через Google-аккаунт, банковская карта не нужна. Бесплатный тариф с суточным лимитом; если он закончился, укажите модель <b>gemini-3.5-flash-lite</b> или выберите другой сервис.'
+  },
+  openrouter: {
+    label: 'OpenRouter (есть бесплатные модели)',
+    short: 'OpenRouter',
+    model: 'openrouter/free',
+    hint: 'Ключ: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — регистрация без карты. Модель <b>openrouter/free</b> сама выбирает доступную бесплатную модель; можно указать любую с суффиксом :free. На бесплатном тарифе около 50 запросов в день.'
+  },
+  groq: {
+    label: 'Groq (бесплатный тариф)',
+    short: 'Groq',
+    model: 'openai/gpt-oss-120b',
+    hint: 'Ключ: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — регистрация без карты. Модель по умолчанию — <b>openai/gpt-oss-120b</b> (бесплатный тариф с суточным лимитом), можно указать другую из консоли Groq.'
+  },
+  custom: {
+    label: 'Другой OpenAI-совместимый API',
+    short: 'свой API',
+    model: '',
+    hint: 'Подойдёт любой сервис с OpenAI-совместимым <b>/chat/completions</b>. Укажите полный адрес запроса, например https://api.example.com/v1/chat/completions.'
+  }
+};
+const AI_PROVIDER_ORDER = ['gemini', 'openrouter', 'groq', 'custom'];
+const MEAT_PRODUCTS = ['курица', 'фарш', 'говядина', 'сосиски', 'бекон', 'индейка', 'свинина', 'баранина', 'телятина', 'утка', 'ветчина', 'колбаса', 'печень'];
+const AI_MEAT = MEAT_PRODUCTS;
+const AI_SYSTEM = [
+  'Ты опытный домашний повар. Придумываешь простые вкусные рецепты на русском языке.',
+  'Отвечай ТОЛЬКО одним валидным JSON-объектом без markdown, без пояснений и без текста вокруг.',
+  'Формат ответа:',
+  '{"title":"Название блюда","emoji":"🍲","category":"Основное","time_minutes":35,"servings":3,"kcal":480,"ingredients":[{"name":"курица","amount":"400 г"},{"name":"картофель","amount":"4 шт"}],"steps":["Шаг 1","Шаг 2","Шаг 3"]}',
+  'Правила:',
+  '1. Блюдо должно быть домашним, понятным и обязательно с мясом (курица, фарш, говядина, свинина, индейка, баранина, телятина, утка, сосиски, колбаса, ветчина, бекон или печень) — мясо обязательно укажи в ingredients.',
+  '2. НЕ используй продукты из списка excluded_products.',
+  '3. Учитывай meal (обед или ужин) и max_minutes: если max_minutes указан, time_minutes не должен его превышать.',
+  '4. Старайся брать большинство продуктов из user_products, но можно добавить 1–3 продукта на докупку.',
+  '5. Названия продуктов пиши стандартно, в именительном падеже, по-русски: «курица», «фарш», «картофель», «лук», «помидоры», «сыр», «рис», «паста», «морковь», «чеснок», «сметана», «сливки», «томатная паста», «соевый соус», «масло сливочное», «яйца».',
+  '6. category — одно из: «Основное», «Суп», «Салат», «Закуска». time_minutes — целое 10–120, servings — целое 1–6, kcal — целое число калорий на порцию.',
+  '7. steps — от 3 до 6 коротких шагов, каждый — одно простое предложение.',
+  '8. Не повторяй блюда из avoid_dish_titles и не делай почти такие же.'
+].join('\n');
+
+function loadAI() {
+  const base = { provider: 'gemini', key: '', model: AI_PROVIDERS.gemini.model, base: '' };
+  try {
+    const raw = localStorage.getItem(AI_KEY);
+    if (!raw) return base;
+    const s = JSON.parse(raw);
+    const cfg = Object.assign(base, s);
+    if (!AI_PROVIDERS[cfg.provider]) cfg.provider = 'gemini';
+    return cfg;
+  } catch (e) {
+    return base;
+  }
+}
+
+function saveAI() {
+  try { localStorage.setItem(AI_KEY, JSON.stringify(aiConfig)); } catch (e) {}
+}
+
+function aiReady() {
+  return !!(aiConfig.key && aiConfig.model && (aiConfig.provider !== 'custom' || aiConfig.base));
+}
+
+function aiProviderShort() {
+  const p = AI_PROVIDERS[aiConfig.provider];
+  return p ? p.short : 'ИИ';
+}
+
+/* Демо-набор продуктов при первом запуске */
+const SEED_PRODUCTS = [
+  'курица', 'фарш', 'сосиски', 'яйца', 'картофель', 'лук', 'помидоры', 'сыр',
+  'морковь', 'капуста', 'молоко', 'чеснок', 'паста', 'рис', 'гречка',
+  'шампиньоны', 'огурец', 'сметана', 'кабачок', 'мука', 'сахар', 'творог',
+  'масло сливочное', 'бекон', 'томатная паста'
+];
+
+const DAYS = 7;
+const MEAL_SLOTS = [
+  { key: 'lunch', label: 'Обед' },
+  { key: 'dinner', label: 'Ужин' }
+];
+
+function emptyPlan() {
+  const p = [];
+  for (let i = 0; i < DAYS; i++) p.push({ lunch: null, dinner: null });
+  return p;
+}
+
+const DEFAULTS = {
+  products: [],
+  excluded: [],
+  plan: [],
+  favorites: [],
+  dislikes: [],
+  checked: {},
+  onlyQuick: false,
+  tab: 'products',
+  aiRecipes: []
+};
+
+function freshState() {
+  const base = JSON.parse(JSON.stringify(DEFAULTS));
+  base.plan = emptyPlan();
+  return base;
+}
+
+function normalizePlan(p) {
+  if (!Array.isArray(p) || p.length !== DAYS) return emptyPlan();
+  return p.map(function (d) {
+    return { lunch: (d && d.lunch) || null, dinner: (d && d.dinner) || null };
+  });
+}
+
+function okAIRecord(r) {
+  return !!(r && typeof r.id === 'string' && typeof r.title === 'string' &&
+    Array.isArray(r.ing) && r.ing.length && Array.isArray(r.steps) && r.steps.length);
+}
+
+function sanitizeState(s) {
+  if (!s || typeof s !== 'object') s = {};
+  const out = Object.assign(freshState(), s);
+  out.plan = normalizePlan(s.plan);
+  ['products', 'excluded', 'favorites', 'dislikes'].forEach(function (k) {
+    if (!Array.isArray(out[k])) out[k] = [];
+  });
+  if (!out.checked || typeof out.checked !== 'object' || Array.isArray(out.checked)) out.checked = {};
+  if (!Array.isArray(out.aiRecipes)) out.aiRecipes = [];
+  out.aiRecipes = out.aiRecipes.filter(okAIRecord);
+  out.onlyQuick = !!out.onlyQuick;
+  return out;
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return freshState();
+    return sanitizeState(JSON.parse(raw));
+  } catch (e) {
+    return freshState();
+  }
+}
+
+/* ---------- разделы «Моё» / «Семья»: облако Supabase ---------- */
+const SB_URL = 'https://zidezvcqjtjiteakrpns.supabase.co';
+const SB_KEY = 'sb_publishable_pzORDXbEa5aSXaJjgIMXcg_0Vhgte16';
+const SPACE_KEY = 'recipeApp.space.v1';
+const FAM_KEY = 'recipeApp.family.v1';
+const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
+/* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes'];
+
+const firstRun = (function () {
+  try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
+})();
+
+let myState = loadState();
+let fam = loadFamily();
+let spacePref = loadSpacePref();
+let space = (spacePref === 'family' && fam && fam.info) ? 'family' : 'my';
+let state = (space === 'family') ? fam.state : myState;
+let aiConfig = loadAI();
+let activeTab = state.tab || 'products';
+let lastTab = null;
+let openId = null;
+let openTarget = null;
+let picker = null;
+let modalSeq = 0;
+let aiAbort = null;
+let pendingAIGenerate = false;
+
+/* синхронизация семьи */
+let session = loadSession();
+let authPromise = null;
+let syncBusy = false;
+let syncSoonTimer = null;
+let syncInterval = null;
+let syncError = '';
+let familyBusy = false;
+let familyError = '';
+let sheetSig = '';
+let pendingInvite = readInviteFromURL();
+let famDraft = { name: '', member: '', code: pendingInvite || '', member2: '' };
+
+function save() {
+  try {
+    if (space === 'family' && fam) {
+      fam.state = state;
+      markFamilyDirty();
+      persistFamily();
+      scheduleSync(280);
+      renderSpaceBar();
+    } else {
+      myState = state;
+      localStorage.setItem(LS_KEY, JSON.stringify(state));
+    }
+  } catch (e) {}
+}
+
+/* ---------- утилиты ---------- */
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function plural(n, one, few, many) {
+  const n10 = n % 10, n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return one;
+  if (n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20)) return few;
+  return many;
+}
+
+function mealLabel(key) {
+  return key === 'lunch' ? 'Обед' : 'Ужин';
+}
+
+/* ---------- продукты ---------- */
+
+function hasProduct(name) {
+  const c = canon(name);
+  return state.products.some(function (p) { return canon(p) === c; });
+}
+
+function isExcluded(name) {
+  const c = canon(name);
+  return state.excluded.some(function (p) { return canon(p) === c; });
+}
+
+function byId(id) {
+  return RECIPES.find(function (r) { return r.id === id; }) ||
+    state.aiRecipes.find(function (r) { return r.id === id; }) || null;
+}
+
+/* ---------- оценка рецепта ---------- */
+
+function info(r) {
+  const core = r.ing.filter(function (i) { return !i.opt && !isStaple(i.n); });
+  const have = core.filter(function (i) { return hasProduct(i.n); });
+  const missing = core.filter(function (i) { return !hasProduct(i.n); });
+  return {
+    core: core,
+    have: have,
+    missing: missing,
+    cookable: missing.length === 0,
+    ratio: core.length ? have.length / core.length : 1
+  };
+}
+
+function kindOf(r) {
+  const names = r.ing.map(function (i) { return canon(i.n); });
+  if (names.some(function (n) { return MEAT_PRODUCTS.indexOf(n) !== -1; })) return 'мясо';
+  if (names.some(function (n) { return n === 'тунец'; })) return 'рыба';
+  return 'веге';
+}
+
+/* В каждом приёме пищи должно быть мясо */
+function isMeat(r) {
+  return kindOf(r) === 'мясо';
+}
+
+function pool() {
+  return RECIPES.filter(function (r) {
+    if (state.dislikes.indexOf(r.id) !== -1) return false;
+    return !r.ing.some(function (i) { return isExcluded(i.n); });
+  });
+}
+
+function meatRecipes() {
+  return pool().filter(isMeat);
+}
+
+function readyMeatCount() {
+  return meatRecipes().filter(function (r) { return info(r).cookable; }).length;
+}
+
+/* ---------- план: слоты, оценка, покупки ---------- */
+
+function slotOf(id) {
+  for (let d = 0; d < DAYS; d++) {
+    for (let m = 0; m < MEAL_SLOTS.length; m++) {
+      const k = MEAL_SLOTS[m].key;
+      if (state.plan[d][k] === id) return { day: d, meal: k };
+    }
+  }
+  return null;
+}
+
+function filledIds() {
+  const ids = [];
+  state.plan.forEach(function (d) {
+    if (d.lunch) ids.push(d.lunch);
+    if (d.dinner) ids.push(d.dinner);
+  });
+  return ids;
+}
+
+function filledCount() {
+  return filledIds().length;
+}
+
+/* На сколько полных дней (обед + ужин) хватит мясных блюд из продуктов */
+function potentialDays() {
+  const ready = meatRecipes().filter(function (r) { return info(r).cookable; });
+  const lunches = ready.filter(function (r) { return mealsOf(r).indexOf('обед') !== -1; }).length;
+  const dinners = ready.filter(function (r) { return mealsOf(r).indexOf('ужин') !== -1; }).length;
+  return Math.max(0, Math.min(DAYS, lunches, dinners, Math.floor(ready.length / 2)));
+}
+
+/* Блюда для списка выбора в конкретный приём пищи */
+function pickerDishes(mealKey) {
+  const mealName = mealKey === 'lunch' ? 'обед' : 'ужин';
+  let list = meatRecipes().filter(function (r) { return mealsOf(r).indexOf(mealName) !== -1; });
+  if (state.onlyQuick) list = list.filter(function (r) { return r.time <= 30; });
+
+  const scored = list.map(function (r) { return Object.assign({ r: r }, info(r)); });
+
+  const ready = scored.filter(function (x) { return x.cookable; })
+    .sort(function (a, b) {
+      return (slotOf(a.r.id) ? 1 : 0) - (slotOf(b.r.id) ? 1 : 0) || a.r.time - b.r.time;
+    });
+
+  const limit = ready.length ? 2 : 3;
+  const almost = scored
+    .filter(function (x) { return !x.cookable && x.have.length > 0 && x.missing.length <= limit; })
+    .sort(function (a, b) { return a.missing.length - b.missing.length || a.r.time - b.r.time; });
+
+  return { ready: ready, almost: almost };
+}
+
+function cleanPlan() {
+  state.plan.forEach(function (d) {
+    MEAL_SLOTS.forEach(function (m) {
+      const id = d[m.key];
+      if (!id) return;
+      const r = byId(id);
+      if (!r) { d[m.key] = null; return; }
+      const banned = state.dislikes.indexOf(r.id) !== -1 ||
+        r.ing.some(function (i) { return isExcluded(i.n); });
+      if (banned) d[m.key] = null;
+    });
+  });
+}
+
+function shopItems() {
+  const map = {};
+  filledIds().forEach(function (id) {
+    const r = byId(id);
+    if (!r) return;
+    info(r).missing.forEach(function (i) {
+      const key = canon(i.n);
+      if (!map[key]) map[key] = { name: i.n, cat: catOf(i.n), qtys: [] };
+      if (i.q && map[key].qtys.indexOf(i.q) === -1) map[key].qtys.push(i.q);
+    });
+  });
+  return Object.keys(map)
+    .map(function (k) { return { name: map[k].name, cat: map[k].cat, qty: map[k].qtys.join(' · ') }; })
+    .sort(function (a, b) { return CAT_ORDER.indexOf(a.cat) - CAT_ORDER.indexOf(b.cat); });
+}
+
+/* ---------- ИИ-помощник: «✨ Придумай ещё» ---------- */
+
+function aiHttpError(status) {
+  if (status === 400) return 'Сервис ИИ отклонил запрос. Проверьте название модели в настройках ИИ.';
+  if (status === 401 || status === 403) return 'Неверный API-ключ. Проверьте ключ в настройках ИИ.';
+  if (status === 404) return 'Модель не найдена. Измените название модели в настройках ИИ.';
+  if (status === 429) return 'Лимит запросов исчерпан. Попробуйте позже или смените модель.';
+  if (status >= 500) return 'Сервис ИИ временно недоступен. Попробуйте ещё раз.';
+  return 'Ошибка ИИ (код ' + status + '). Попробуйте ещё раз.';
+}
+
+function buildAIPrompt(mealKey, lastProblem) {
+  const mealName = mealKey === 'lunch' ? 'обед' : 'ужин';
+  const avoid = [];
+  filledIds().forEach(function (id) { const r = byId(id); if (r) avoid.push(r.title); });
+  state.aiRecipes.forEach(function (r) { avoid.push(r.title); });
+  state.dislikes.forEach(function (id) { const r = byId(id); if (r) avoid.push(r.title); });
+  const payload = {
+    task: 'Придумай одно новое домашнее блюдо с мясом на ' + mealName + ' и верни его строго в формате JSON из системной инструкции.',
+    meal: mealName,
+    user_products: state.products.slice(),
+    excluded_products: state.excluded.slice(),
+    max_minutes: state.onlyQuick ? 30 : null,
+    must_have_meat: true,
+    allowed_meat: AI_MEAT,
+    avoid_dish_titles: avoid.filter(function (t, i, a) { return a.indexOf(t) === i; })
+  };
+  if (lastProblem) {
+    payload.retry_reason = 'Предыдущий ответ не подошёл: ' + lastProblem + '. Придумай другое блюдо и исправь это.';
+  }
+  return JSON.stringify(payload);
+}
+
+async function callAI(system, user) {
+  if (!aiReady()) {
+    const e = new Error('no-key');
+    e.userMessage = 'Сначала укажите API-ключ в настройках ИИ.';
+    throw e;
+  }
+  const c = aiConfig;
+  const ctrl = new AbortController();
+  aiAbort = ctrl;
+  let timedOut = false;
+  const timer = setTimeout(function () {
+    timedOut = true;
+    try { ctrl.abort(); } catch (e) {}
+  }, 45000);
+
+  try {
+    let url, opts, text;
+    if (c.provider === 'gemini') {
+      url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+        encodeURIComponent(c.model) + ':generateContent';
+      opts = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.key },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: { temperature: 0.95, responseMimeType: 'application/json' }
+        })
+      };
+    } else {
+      let base;
+      if (c.provider === 'groq') base = 'https://api.groq.com/openai/v1';
+      else if (c.provider === 'openrouter') base = 'https://openrouter.ai/api/v1';
+      else base = String(c.base || '').replace(/\/+$/, '');
+      url = /\/chat\/completions$/i.test(base) ? base : base + '/chat/completions';
+      opts = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.key },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model: c.model,
+          temperature: 0.95,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }]
+        })
+      };
+    }
+
+    const res = await fetch(url, opts);
+    if (!res.ok) {
+      let info = null;
+      try { info = await res.json(); } catch (e) {}
+      const msg = info && info.error && info.error.message ? String(info.error.message) : '';
+      const err = new Error('http ' + res.status);
+      if (/location is not supported/i.test(msg)) {
+        err.userMessage = 'Google не принимает запросы из вашего региона. Включите VPN на этом устройстве и попробуйте ещё раз.';
+      } else if (/api key not valid|api_key_invalid|invalid api key/i.test(msg) || res.status === 401 || res.status === 403) {
+        err.userMessage = 'Неверный API-ключ. Проверьте ключ в настройках ИИ.';
+      } else if (res.status === 429) {
+        err.userMessage = 'Лимит запросов исчерпан. Попробуйте позже или смените модель/сервис.';
+      } else if (res.status === 404 || /model.*not found|not supported for generatecontent/i.test(msg)) {
+        err.userMessage = 'Модель не найдена или недоступна для этого ключа. Проверьте название модели в настройках ИИ.';
+      } else if (res.status >= 500) {
+        err.userMessage = aiHttpError(res.status);
+      } else if (msg) {
+        err.userMessage = 'ИИ отклонил запрос: ' + msg.slice(0, 160);
+      } else {
+        err.userMessage = aiHttpError(res.status);
+      }
+      throw err;
+    }
+    const data = await res.json();
+    if (c.provider === 'gemini') {
+      const parts = data && data.candidates && data.candidates[0] &&
+        data.candidates[0].content && data.candidates[0].content.parts;
+      text = Array.isArray(parts)
+        ? parts.map(function (p) { return (p && p.text) || ''; }).join('')
+        : '';
+    } else {
+      const msg = data && data.choices && data.choices[0] && data.choices[0].message;
+      const content = msg && msg.content;
+      text = Array.isArray(content)
+        ? content.map(function (p) { return typeof p === 'string' ? p : (p && p.text) || ''; }).join('')
+        : String(content || '');
+    }
+    return text;
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const err = new Error(timedOut ? 'timeout' : 'aborted');
+      if (timedOut) err.userMessage = 'ИИ думает слишком долго. Попробуйте ещё раз.';
+      throw err;
+    }
+    if (e && !e.userMessage) {
+      e.userMessage = 'Не удалось связаться с ИИ. Проверьте интернет и настройки ИИ.';
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (aiAbort === ctrl) aiAbort = null;
+  }
+}
+
+function parseAIDish(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) s = fence[1].trim();
+  let obj = null;
+  try { obj = JSON.parse(s); } catch (e) {}
+  if (!obj) {
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a !== -1 && b > a) {
+      try { obj = JSON.parse(s.slice(a, b + 1)); } catch (e2) {}
+    }
+  }
+  if (!obj) return null;
+  return normalizeAIDish(obj);
+}
+
+function normalizeAIDish(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+
+  const title = String(obj.title || obj.name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return null;
+
+  const rawIng = Array.isArray(obj.ingredients) ? obj.ingredients
+    : (Array.isArray(obj.ing) ? obj.ing : []);
+  const ing = [];
+  rawIng.slice(0, 15).forEach(function (i) {
+    if (!i) return;
+    let n, q;
+    if (typeof i === 'string') { n = i; q = ''; }
+    else { n = i.name || i.n || i.product || ''; q = i.amount || i.q || i.quantity || ''; }
+    n = String(n).trim().slice(0, 50);
+    if (!n) return;
+    if (ing.some(function (x) { return canon(x.n) === canon(n); })) return;
+    ing.push({ n: n, q: String(q || '').trim().slice(0, 30) });
+  });
+  if (!ing.length) return null;
+
+  const rawSteps = Array.isArray(obj.steps) ? obj.steps
+    : (Array.isArray(obj.instructions) ? obj.instructions : []);
+  const steps = rawSteps.map(function (s) {
+    if (typeof s === 'string') return s.trim().slice(0, 220);
+    if (s && typeof s === 'object') return String(s.text || s.description || '').trim().slice(0, 220);
+    return '';
+  }).filter(Boolean).slice(0, 10);
+  if (steps.length < 2) return null;
+
+  let emoji = typeof obj.emoji === 'string' ? (Array.from(obj.emoji.trim())[0] || '🍽') : '🍽';
+  if (/[a-z0-9]/i.test(emoji)) emoji = '🍽';
+
+  const catRaw = String(obj.category || obj.cat || 'Основное').trim().toLowerCase();
+  let cat = 'Основное';
+  if (catRaw.indexOf('суп') !== -1) cat = 'Суп';
+  else if (catRaw.indexOf('салат') !== -1) cat = 'Салат';
+  else if (catRaw.indexOf('закус') !== -1) cat = 'Закуска';
+
+  const num = function (v, def, min, max) {
+    const n = Math.round(Number(v));
+    return isFinite(n) && n >= min && n <= max ? n : def;
+  };
+
+  return {
+    id: 'ai-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
+    title: title,
+    emoji: emoji,
+    cat: cat,
+    time: num(obj.time_minutes !== undefined ? obj.time_minutes
+      : (obj.time !== undefined ? obj.time : obj.minutes), 35, 5, 240),
+    servings: num(obj.servings || obj.portions, 2, 1, 8),
+    kcal: num(obj.kcal || obj.calories, 450, 50, 2000),
+    ing: ing,
+    steps: steps,
+    ai: true
+  };
+}
+
+/* Проверяем ответ ИИ на наши правила; возвращаем текст проблемы или '' */
+function checkAIDish(r) {
+  if (!r) return 'ответ не в формате JSON';
+  if (kindOf(r) !== 'мясо') return 'в блюде нет мяса';
+  if (r.ing.some(function (i) { return isExcluded(i.n); })) return 'использован исключённый продукт';
+  if (state.onlyQuick && r.time > 30) return 'блюдо готовится дольше 30 минут';
+  const t = norm(r.title);
+  const ids = filledIds().concat(state.aiRecipes.map(function (x) { return x.id; }));
+  const clash = ids.some(function (id) {
+    const x = byId(id);
+    return x && norm(x.title) === t;
+  });
+  if (clash) return 'такое блюдо уже есть';
+  return '';
+}
+
+async function runAI() {
+  if (!picker || picker.aiLoading) return;
+  if (!aiReady()) { openAISettings(true); return; }
+  const p = picker;
+  p.aiLoading = true;
+  p.aiError = '';
+  renderPicker();
+
+  let problem = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const text = await callAI(AI_SYSTEM, buildAIPrompt(p.meal, problem));
+      if (picker !== p) return;
+      const dish = parseAIDish(text);
+      problem = checkAIDish(dish);
+      if (problem) continue;
+
+      state.aiRecipes.unshift(dish);
+      if (state.aiRecipes.length > 30) state.aiRecipes.length = 30;
+      save();
+      if (!p.ai) p.ai = [];
+      p.ai.unshift(dish.id);
+      p.aiLoading = false;
+      p.aiError = '';
+      renderPicker();
+      const body = document.querySelector('#picker .picker-body');
+      if (body) body.scrollTop = body.scrollHeight;
+      toast('ИИ придумал блюдо');
+      return;
+    } catch (e) {
+      if (picker !== p) return;
+      p.aiLoading = false;
+      p.aiError = (e && e.userMessage) || 'Не получилось придумать блюдо. Попробуйте ещё раз.';
+      renderPicker();
+      return;
+    }
+  }
+
+  p.aiLoading = false;
+  p.aiError = 'Не получилось: ' + (problem || 'ИИ не предложил подходящее блюдо') + '. Попробуйте ещё раз.';
+  renderPicker();
+}
+
+function prunePickerAI() {
+  if (!picker || !picker.ai) return;
+  picker.ai = picker.ai.filter(function (id) {
+    const r = byId(id);
+    if (!r) return false;
+    if (state.dislikes.indexOf(id) !== -1) return false;
+    if (r.ing.some(function (i) { return isExcluded(i.n); })) return false;
+    if (state.onlyQuick && r.time > 30) return false;
+    return true;
+  });
+}
+
+function aiBoxHtml() {
+  if (!picker) return '';
+  const p = picker;
+  const loading = !!p.aiLoading;
+  const err = p.aiError;
+  const ready = aiReady();
+  const mealWord = p.meal === 'lunch' ? 'обед' : 'ужин';
+
+  let html = '<div class="ai-box">' +
+    '<div class="ai-box-head"><span class="ai-spark">✨</span><div><b>Не хватает вариантов?</b>' +
+    '<small>ИИ придумает новое домашнее блюдо с мясом' + (state.onlyQuick ? ' до 30 минут' : '') + ' на ' + mealWord + '.</small></div></div>';
+
+  if (p.ai && p.ai.length) {
+    html += '<div class="section-head ai-list-head"><span>Придумано ИИ</span><span class="count">' + p.ai.length + '</span></div>';
+    p.ai.forEach(function (id) {
+      const r = byId(id);
+      if (!r) return;
+      const inf = info(r);
+      html += pickCard(r, {
+        badge: 'ИИ · ' + (inf.missing.length ? 'докупить ' + inf.missing.length : 'всё есть'),
+        warn: inf.missing.length > 0,
+        sub: inf.missing.length
+          ? 'не хватает: ' + inf.missing.map(function (m) { return m.n; }).join(', ')
+          : 'из ваших продуктов'
+      });
+    });
+  }
+
+  if (err) html += '<div class="ai-error">' + esc(err) + '</div>';
+
+  html += '<button class="btn btn-primary btn-block" data-action="aiGenerate"' + (loading ? ' disabled' : '') + '>' +
+    (loading ? '<span class="spinner"></span>Придумываю блюдо…' : '✨ Придумай ещё') + '</button>' +
+    '<button class="ai-settings-link" data-action="aiSettings">' +
+    (ready
+      ? 'Настройки ИИ · ' + esc(aiProviderShort()) + ' · ключ сохранён'
+      : 'Настроить ИИ · нужен бесплатный API-ключ') +
+    '</button></div>';
+
+  return html;
+}
+
+function openAISettings(autoStart) {
+  pendingAIGenerate = !!autoStart;
+  const prov = AI_PROVIDERS[aiConfig.provider] ? aiConfig.provider : 'gemini';
+  const def = AI_PROVIDERS[prov];
+  const model = aiConfig.model || def.model || '';
+  const opts = AI_PROVIDER_ORDER.map(function (k) {
+    return '<option value="' + k + '"' + (k === prov ? ' selected' : '') + '>' + esc(AI_PROVIDERS[k].label) + '</option>';
+  }).join('');
+
+  const html = '<div class="backdrop" data-action="closeAI"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">✨</div>' +
+    '<div class="sheet-title"><h2>Настройки ИИ</h2>' +
+    '<div class="dish-meta">ключ хранится только на этом устройстве</div></div>' +
+    '<button class="x" data-action="closeAI" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body">' +
+    '<p class="ai-lead">Кнопка «✨ Придумай ещё» попросит ИИ придумать новое мясное блюдо под ваш приём пищи. Ключ хранится в этом браузере и отправляется только выбранному сервису.</p>' +
+    '<label class="field-label" for="aiProvider">Сервис</label>' +
+    '<select id="aiProvider" class="field">' + opts + '</select>' +
+    '<label class="field-label" for="aiKey">API-ключ</label>' +
+    '<input id="aiKey" class="field" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте ключ" value="' + esc(aiConfig.key || '') + '" />' +
+    '<label class="field-label" for="aiModel">Модель</label>' +
+    '<input id="aiModel" class="field" type="text" autocomplete="off" spellcheck="false" placeholder="Название модели" value="' + esc(model) + '" />' +
+    '<div id="aiCustomWrap"' + (prov === 'custom' ? '' : ' hidden') + '>' +
+    '<label class="field-label" for="aiBase">Адрес API (chat/completions)</label>' +
+    '<input id="aiBase" class="field" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1/chat/completions" value="' + esc(aiConfig.base || '') + '" />' +
+    '</div>' +
+    '<p class="ai-hint" id="aiHint">' + def.hint + '</p>' +
+    '</div>' +
+    '<div class="sheet-foot">' +
+    (aiConfig.key ? '<button class="btn" data-action="aiClear">Удалить ключ</button>' : '') +
+    '<button class="btn btn-primary grow" data-action="aiSave">Сохранить</button>' +
+    '</div></div>';
+
+  showModal(html);
+}
+
+function saveAISettings() {
+  const prov = $('#aiProvider') ? $('#aiProvider').value : 'gemini';
+  const def = AI_PROVIDERS[prov] || AI_PROVIDERS.gemini;
+  const key = ($('#aiKey') ? $('#aiKey').value : '').trim();
+  const model = (($('#aiModel') ? $('#aiModel').value : '') || '').trim() || def.model || '';
+  const base = (($('#aiBase') ? $('#aiBase').value : '') || '').trim().replace(/\/+$/, '');
+
+  if (!key) { toast('Вставьте API-ключ'); return; }
+  if (!model) { toast('Укажите название модели'); return; }
+  if (prov === 'custom' && !/^https?:\/\//i.test(base)) { toast('Укажите адрес API (https://…)'); return; }
+
+  aiConfig = { provider: prov, key: key, model: model, base: prov === 'custom' ? base : '' };
+  saveAI();
+  const run = pendingAIGenerate;
+  pendingAIGenerate = false;
+  closeModal();
+  if (picker) renderPicker();
+  toast('Настройки ИИ сохранены');
+  if (run) runAI();
+}
+
+function clearAIKey() {
+  aiConfig = { provider: aiConfig.provider, key: '', model: aiConfig.model, base: aiConfig.base || '' };
+  saveAI();
+  pendingAIGenerate = false;
+  closeModal();
+  if (picker) renderPicker();
+  toast('Ключ удалён с устройства');
+}
+
+/* ---------- СЕМЬЯ: общий раздел и синхронизация через Supabase ---------- */
+
+function loadSpacePref() {
+  try { return localStorage.getItem(SPACE_KEY) === 'family' ? 'family' : 'my'; } catch (e) { return 'my'; }
+}
+
+function saveSpacePref() {
+  try { localStorage.setItem(SPACE_KEY, space === 'family' ? 'family' : 'my'); } catch (e) {}
+}
+
+function loadFamily() {
+  try {
+    const raw = localStorage.getItem(FAM_KEY);
+    if (!raw) return null;
+    const f = JSON.parse(raw);
+    if (!f || !f.info || !f.info.id || !f.info.code) return null;
+    f.info.name = String(f.info.name || 'Семья');
+    f.info.code = String(f.info.code);
+    f.state = sanitizeState(f.state);
+    f.base = (f.base && typeof f.base === 'object') ? f.base : {};
+    f.snap = (f.snap && typeof f.snap === 'object') ? f.snap : {};
+    f.dirty = Array.isArray(f.dirty)
+      ? f.dirty.filter(function (k) { return SYNC_KEYS.indexOf(k) !== -1; })
+      : [];
+    f.members = Array.isArray(f.members) ? f.members : [];
+    return f;
+  } catch (e) {
+    return null;
+  }
+}
+
+function persistFamily() {
+  try {
+    if (!fam) return;
+    if (space === 'family') fam.state = state;
+    if (space === 'family' && fam.info) localStorage.setItem(FAM_KEY, JSON.stringify(fam));
+  } catch (e) {}
+}
+
+function markFamilyDirty() {
+  if (!fam) return;
+  if (!Array.isArray(fam.dirty)) fam.dirty = [];
+  SYNC_KEYS.forEach(function (k) {
+    const sig = JSON.stringify(state[k]);
+    const i = fam.dirty.indexOf(k);
+    const changed = fam.snap[k] !== sig;
+    if (changed && i === -1) fam.dirty.push(k);
+    else if (!changed && i !== -1) fam.dirty.splice(i, 1);
+  });
+}
+
+function loadSession() {
+  try { return JSON.parse(localStorage.getItem(SB_AUTH_KEY) || 'null'); } catch (e) { return null; }
+}
+
+function saveSession(s) {
+  try {
+    if (s) localStorage.setItem(SB_AUTH_KEY, JSON.stringify(s));
+    else localStorage.removeItem(SB_AUTH_KEY);
+  } catch (e) {}
+}
+
+/* Анонимный вход в Supabase (без почты и пароля) + обновление токена */
+async function sbAuth(force) {
+  const stored = loadSession();
+  if (stored && stored.access_token && (!session || stored.access_token !== session.access_token)) {
+    session = stored;
+  }
+  if (!force && session && session.access_token && session.expires_at - 60000 > Date.now()) return session;
+  if (authPromise) return authPromise;
+
+  authPromise = (async function () {
+    const mkErr = function (code, msg) {
+      const e = new Error(code);
+      e.userMessage = msg;
+      e.cloud = true;
+      return e;
+    };
+
+    if (session && session.refresh_token) {
+      try {
+        const res = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST',
+          headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: session.refresh_token })
+        });
+        if (res.ok) {
+          const d = await res.json();
+          if (d && d.access_token) {
+            session = {
+              access_token: d.access_token,
+              refresh_token: d.refresh_token || session.refresh_token,
+              expires_at: Date.now() + (Number(d.expires_in) || 3600) * 1000,
+              user_id: (d.user && d.user.id) || session.user_id || ''
+            };
+            saveSession(session);
+            return session;
+          }
+        }
+      } catch (e) { /* попробуем анонимный вход — он покажет понятную ошибку сети */ }
+    }
+
+    let res;
+    try {
+      res = await fetch(SB_URL + '/auth/v1/signup', {
+        method: 'POST',
+        headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: {}, gotrue_meta_security: {} })
+      });
+    } catch (e) {
+      throw mkErr('network', 'Нет связи с облаком. Проверьте интернет и попробуйте ещё раз.');
+    }
+    let d = null;
+    try { d = await res.json(); } catch (e) {}
+    if (!res.ok) {
+      const code = String((d && (d.error_code || d.code || d.msg || d.error || d.message)) || '');
+      if (/anonymous.*disabled|provider.*disabled|signup.*disabled/i.test(code) || res.status === 422) {
+        throw mkErr('anon_off', 'В Supabase выключен анонимный вход. Включите его: Authentication → Sign In / Providers → Anonymous Sign-Ins → Enable → Save.');
+      }
+      throw mkErr('auth', 'Облако отклонило вход (код ' + res.status + '). Попробуйте ещё раз.');
+    }
+    if (!d || !d.access_token) throw mkErr('auth', 'Облако не вернуло доступ. Попробуйте ещё раз.');
+    session = {
+      access_token: d.access_token,
+      refresh_token: d.refresh_token || '',
+      expires_at: Date.now() + (Number(d.expires_in) || 3600) * 1000,
+      user_id: (d.user && d.user.id) || ''
+    };
+    saveSession(session);
+    return session;
+  })();
+
+  try { return await authPromise; } finally { authPromise = null; }
+}
+
+async function sbRequest(path, opts, isRetry) {
+  const s = await sbAuth(!!isRetry);
+  let res;
+  try {
+    res = await fetch(SB_URL + path, Object.assign({}, opts || {}, {
+      headers: Object.assign(
+        { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' },
+        (opts && opts.headers) || {}
+      )
+    }));
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет — изменения сохранены на устройстве.';
+    err.cloud = true;
+    throw err;
+  }
+  if (res.status === 401 && !isRetry) {
+    await sbAuth(true);
+    return sbRequest(path, opts, true);
+  }
+  return res;
+}
+
+async function sbErrFrom(res, fallback) {
+  let d = null;
+  try { d = await res.json(); } catch (e) {}
+  const raw = String((d && (d.message || d.error_description || d.hint || d.msg || d.error)) || '');
+  const e = new Error(raw || ('http_' + res.status));
+  if (/code_not_found/.test(raw)) e.userMessage = 'Код не найден. Проверьте код приглашения.';
+  else if (/not_authenticated/.test(raw)) e.userMessage = 'Сессия устарела. Попробуйте ещё раз.';
+  else if (/does not exist|Could not find the (table|function)|schema cache/i.test(raw)) {
+    e.userMessage = 'В базе ещё не созданы таблицы семьи. Нужно один раз выполнить SQL-скрипт из инструкции.';
+  } else if (res.status === 401 || res.status === 403 || /row-level security|permission denied/i.test(raw)) {
+    e.userMessage = 'Нет доступа к семейным данным. Проверьте правила доступа (SQL-скрипт).';
+  } else {
+    e.userMessage = fallback || ('Облако ответило ошибкой (' + res.status + '). Попробуйте ещё раз.');
+  }
+  e.cloud = true;
+  return e;
+}
+
+function applyRemoteKey(k, v) {
+  if (k === 'plan') state.plan = normalizePlan(v);
+  else if (k === 'aiRecipes') state.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
+  else if (k === 'products' || k === 'excluded' || k === 'dislikes') state[k] = Array.isArray(v) ? v.slice() : [];
+  else if (k === 'checked') state.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+}
+
+function scheduleSync(delay) {
+  if (space !== 'family' || !fam || !fam.info) return;
+  if (syncSoonTimer) clearTimeout(syncSoonTimer);
+  syncSoonTimer = setTimeout(function () {
+    syncSoonTimer = null;
+    syncFamily();
+  }, delay === undefined ? 300 : delay);
+}
+
+function startFamilySync() {
+  if (syncInterval) clearInterval(syncInterval);
+  syncInterval = setInterval(function () {
+    if (space === 'family' && fam && fam.info && !document.hidden && !syncBusy) syncFamily();
+  }, 3000);
+}
+
+async function syncFamily(opt) {
+  opt = opt || {};
+  if (space !== 'family' || !fam || !fam.info || syncBusy) return;
+  const myFam = fam;
+  const fid = fam.info.id;
+  syncBusy = true;
+  if (opt.manual) syncError = '';
+  renderSpaceBar();
+  let changed = false;
+
+  try {
+    /* 1. Отправляем свои изменения (только изменившиеся разделы) */
+    if (myFam.dirty.length) {
+      const keys = myFam.dirty.slice();
+      const nowIso = new Date().toISOString();
+      const sigs = {};
+      const rows = keys.map(function (k) {
+        sigs[k] = JSON.stringify(state[k]);
+        return {
+          family_id: fid, key: k, value: state[k], updated_at: nowIso,
+          updated_by: (session && session.user_id) || null
+        };
+      });
+      const res = await sbRequest('/rest/v1/family_state?on_conflict=family_id,key', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(rows)
+      });
+      if (!res.ok) throw await sbErrFrom(res, 'Не удалось сохранить изменения в облако.');
+      const saved = await res.json();
+      if (space !== 'family' || fam !== myFam) return;
+      const serverTs = {};
+      (Array.isArray(saved) ? saved : []).forEach(function (row) { serverTs[row.key] = row.updated_at; });
+      keys.forEach(function (k) {
+        if (serverTs[k]) myFam.base[k] = serverTs[k];
+        if (JSON.stringify(state[k]) === sigs[k]) {
+          myFam.snap[k] = sigs[k];
+          const i = myFam.dirty.indexOf(k);
+          if (i !== -1) myFam.dirty.splice(i, 1);
+        }
+      });
+      persistFamily();
+    }
+    if (space !== 'family' || fam !== myFam) return;
+
+    /* 2. Забираем изменения других участников */
+    const res2 = await sbRequest('/rest/v1/family_state?family_id=eq.' + encodeURIComponent(fid) + '&select=key,value,updated_at');
+    if (!res2.ok) throw await sbErrFrom(res2, 'Не удалось получить семейные данные.');
+    const rows2 = await res2.json();
+    if (space !== 'family' || fam !== myFam) return;
+    (Array.isArray(rows2) ? rows2 : []).forEach(function (row) {
+      if (SYNC_KEYS.indexOf(row.key) === -1) return;
+      if (myFam.dirty.indexOf(row.key) !== -1) return;
+      if (myFam.base[row.key] === row.updated_at) return;
+      applyRemoteKey(row.key, row.value);
+      myFam.base[row.key] = row.updated_at;
+      myFam.snap[row.key] = JSON.stringify(state[row.key]);
+      changed = true;
+    });
+    if (changed) persistFamily();
+
+    /* 3. Список участников */
+    const res3 = await sbRequest('/rest/v1/family_members?family_id=eq.' + encodeURIComponent(fid) + '&select=user_id,name,joined_at&order=joined_at.asc');
+    if (res3.ok) {
+      const list = await res3.json();
+      if (space === 'family' && fam === myFam && Array.isArray(list)) {
+        const before = JSON.stringify(myFam.members || []);
+        if (before !== JSON.stringify(list)) {
+          myFam.members = list;
+          persistFamily();
+          refreshOpenFamilySheet();
+        }
+      }
+    }
+    syncError = '';
+  } catch (e) {
+    if (space === 'family' && fam === myFam) {
+      syncError = (e && e.userMessage) || 'Нет связи с облаком. Изменения отправятся позже.';
+    }
+  } finally {
+    syncBusy = false;
+    if (space === 'family' && fam === myFam) {
+      renderSpaceBar();
+      refreshOpenFamilySheet();
+      if (changed) {
+        if (picker) prunePickerAI();
+        render();
+        if (picker) renderPicker();
+      }
+      if (myFam.dirty.length && !syncError) scheduleSync(700);
+    }
+  }
+}
+
+function closeOverlaysForSwitch() {
+  if (aiAbort) { const a = aiAbort; aiAbort = null; try { a.abort(); } catch (e) {} }
+  if (picker) {
+    picker = null;
+    const el = $('#picker');
+    if (el) { el.classList.remove('open'); el.hidden = true; el.innerHTML = ''; }
+  }
+  const m = $('#modal');
+  if (m) {
+    modalSeq++;
+    m.classList.remove('open');
+    m.hidden = true;
+    m.innerHTML = '';
+    openId = null;
+    openTarget = null;
+    pendingAIGenerate = false;
+  }
+}
+
+function switchSpace(target) {
+  target = target === 'family' ? 'family' : 'my';
+  if (target === space) return;
+  closeOverlaysForSwitch();
+  familyError = '';
+  if (target === 'my') {
+    space = 'my';
+    state = myState;
+    activeTab = state.tab || 'products';
+  } else if (fam && fam.info) {
+    space = 'family';
+    state = fam.state;
+    activeTab = state.tab || 'plan';
+  } else {
+    space = 'family';
+    state = myState;
+    activeTab = 'plan';
+  }
+  saveSpacePref();
+  lastTab = null;
+  render();
+  if (space === 'family' && fam && fam.info) {
+    startFamilySync();
+    syncFamily({ manual: true });
+  }
+}
+
+/* ---------- создание / вход / выход из семьи ---------- */
+
+async function famCreateFlow() {
+  if (familyBusy) return;
+  const nameEl = $('#famName');
+  const memberEl = $('#famMember');
+  const name = ((nameEl ? nameEl.value : '') || '').trim().slice(0, 40) || 'Семья';
+  const member = ((memberEl ? memberEl.value : '') || '').trim().slice(0, 30) || 'Участник';
+  famDraft.name = name === 'Семья' ? '' : name;
+  famDraft.member = member === 'Участник' ? '' : member;
+  familyBusy = true;
+  familyError = '';
+  render();
+
+  try {
+    const res = await sbRequest('/rest/v1/rpc/create_family', {
+      method: 'POST',
+      body: JSON.stringify({ p_name: name, p_member_name: member })
+    });
+    if (!res.ok) throw await sbErrFrom(res, 'Не удалось создать семью.');
+    const info = await res.json();
+    if (!info || !info.id || !info.code) {
+      const e = new Error('bad'); e.userMessage = 'Облако вернуло неполный ответ. Попробуйте ещё раз.'; throw e;
+    }
+    const fstate = freshState();
+    SYNC_KEYS.forEach(function (k) { fstate[k] = JSON.parse(JSON.stringify(myState[k])); });
+    fstate.favorites = Array.isArray(myState.favorites) ? myState.favorites.slice() : [];
+    fstate.tab = 'plan';
+    fstate.onlyQuick = !!myState.onlyQuick;
+
+    fam = {
+      info: { id: info.id, name: info.name || name, code: info.code },
+      state: fstate, base: {}, snap: {}, dirty: SYNC_KEYS.slice(),
+      members: (session && session.user_id) ? [{ user_id: session.user_id, name: member }] : []
+    };
+    space = 'family';
+    state = fam.state;
+    activeTab = 'plan';
+    familyBusy = false;
+    pendingInvite = '';
+    famDraft = { name: '', member: '', code: '', member2: '' };
+    saveSpacePref();
+    persistFamily();
+    lastTab = null;
+    render();
+    startFamilySync();
+    syncFamily({ manual: true });
+    toast('Семья создана — поделитесь кодом');
+    openFamilySheet();
+  } catch (e) {
+    familyBusy = false;
+    familyError = (e && e.userMessage) || 'Не удалось создать семью. Попробуйте ещё раз.';
+    render();
+  }
+}
+
+async function famJoinFlow() {
+  if (familyBusy) return;
+  const codeEl = $('#famCode');
+  const memberEl = $('#famMember2');
+  const code = ((codeEl ? codeEl.value : '') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const member = ((memberEl ? memberEl.value : '') || '').trim().slice(0, 30) || 'Участник';
+  famDraft.code = code;
+  famDraft.member2 = member === 'Участник' ? '' : member;
+  if (code.length < 4) {
+    familyError = 'Введите код приглашения из 6 символов.';
+    render();
+    return;
+  }
+  familyBusy = true;
+  familyError = '';
+  render();
+
+  try {
+    const res = await sbRequest('/rest/v1/rpc/join_family', {
+      method: 'POST',
+      body: JSON.stringify({ p_code: code, p_member_name: member })
+    });
+    if (!res.ok) throw await sbErrFrom(res, 'Не удалось присоединиться к семье.');
+    const info = await res.json();
+    if (!info || !info.id) {
+      const e = new Error('bad'); e.userMessage = 'Код не найден. Проверьте код приглашения.'; throw e;
+    }
+    const fstate = freshState();
+    fstate.tab = 'plan';
+
+    fam = {
+      info: { id: info.id, name: info.name || 'Семья', code: info.code || code },
+      state: fstate, base: {}, snap: {}, dirty: [],
+      members: (session && session.user_id) ? [{ user_id: session.user_id, name: member }] : []
+    };
+    space = 'family';
+    state = fam.state;
+    activeTab = 'plan';
+    familyBusy = false;
+    pendingInvite = '';
+    famDraft = { name: '', member: '', code: '', member2: '' };
+    saveSpacePref();
+    persistFamily();
+    lastTab = null;
+    render();
+    startFamilySync();
+    syncFamily({ manual: true });
+    if (!syncError) toast('Вы присоединились к семье');
+    openFamilySheet();
+  } catch (e) {
+    familyBusy = false;
+    familyError = (e && e.userMessage) || 'Не удалось присоединиться. Попробуйте ещё раз.';
+    render();
+  }
+}
+
+async function leaveFamilyFlow() {
+  if (familyBusy) return;
+  familyBusy = true;
+  try {
+    const res = await sbRequest('/rest/v1/rpc/leave_family', { method: 'POST', body: '{}' });
+    if (!res.ok) throw await sbErrFrom(res, 'Не удалось выйти из семьи. Попробуйте ещё раз.');
+  } catch (e) {
+    familyBusy = false;
+    toast((e && e.userMessage) || 'Не удалось выйти из семьи');
+    return;
+  }
+  familyBusy = false;
+  fam = null;
+  try { localStorage.removeItem(FAM_KEY); } catch (e) {}
+  if (syncSoonTimer) { clearTimeout(syncSoonTimer); syncSoonTimer = null; }
+  if (syncInterval) { clearInterval(syncInterval); syncInterval = null; }
+  syncError = '';
+  syncBusy = false;
+  closeOverlaysForSwitch();
+  space = 'my';
+  state = myState;
+  activeTab = state.tab || 'products';
+  saveSpacePref();
+  lastTab = null;
+  render();
+  toast('Вы вышли из семьи · личные данные на месте');
+}
+
+/* ---------- экран «Семья» без семьи (создать / присоединиться) ---------- */
+
+function viewFamilyOnboard() {
+  const dis = familyBusy ? ' disabled' : '';
+  if (pendingInvite && !famDraft.code) famDraft.code = pendingInvite;
+
+  let html = '<section class="hero small"><h1>Семейное меню</h1>' +
+    '<p>Общий раздел для семьи: продукты, меню на неделю, покупки и «Не то» видны и редактируются на всех телефонах участников.</p></section>';
+
+  if (familyError) html += '<div class="ai-error" id="famError">' + esc(familyError) + '</div>';
+
+  if (pendingInvite) {
+    html += '<div class="fam-invite"><span class="fam-invite-ico">💌</span><div>' +
+      '<b>Вас приглашают в семью</b>' +
+      '<small>Код уже подставлен ниже — впишите, как вас подписать, и нажмите «Присоединиться».</small></div></div>';
+  } else {
+    html += '<div class="fam-invite plain"><span class="fam-invite-ico">👨‍👩‍👧</span><div>' +
+      '<b>Как это работает</b>' +
+      '<small>Один создаёт семью и делится кодом или ссылкой. Остальные вводят код. Изменения появляются у всех через пару секунд.</small></div></div>';
+  }
+
+  html += '<div class="fam-card">' +
+    '<div class="fam-card-title">Создать семью</div>' +
+    '<label class="field-label" for="famName">Название семьи</label>' +
+    '<input id="famName" class="field" type="text" maxlength="30" autocomplete="off" placeholder="Например, Наша семья" value="' + esc(famDraft.name || '') + '" />' +
+    '<label class="field-label" for="famMember">Как вас подписать</label>' +
+    '<input id="famMember" class="field" type="text" maxlength="24" autocomplete="off" placeholder="Например, папа" value="' + esc(famDraft.member || '') + '" />' +
+    '<button class="btn btn-primary btn-block fam-go" data-action="famCreate"' + dis + '>' +
+      (familyBusy ? '<span class="spinner"></span>Создаём…' : 'Создать семью') + '</button>' +
+    '<p class="fam-card-note">В семейный раздел попадут ваши текущие продукты, меню и покупки из «Моё».</p>' +
+    '</div>';
+
+  html += '<div class="fam-card">' +
+    '<div class="fam-card-title">Присоединиться по коду</div>' +
+    '<label class="field-label" for="famCode">Код приглашения</label>' +
+    '<input id="famCode" class="field code-field" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M2QX" value="' + esc(famDraft.code || '') + '" />' +
+    '<label class="field-label" for="famMember2">Как вас подписать</label>' +
+    '<input id="famMember2" class="field" type="text" maxlength="24" autocomplete="off" placeholder="Например, мама" value="' + esc(famDraft.member2 || '') + '" />' +
+    '<button class="btn btn-block fam-go" data-action="famJoin"' + dis + '>' +
+      (familyBusy ? '<span class="spinner"></span>Присоединяемся…' : 'Присоединиться') + '</button>' +
+    '</div>';
+
+  html += '<p class="fam-tiny">Бесплатно, без почты и паролей. Личный раздел «Моё» остаётся на этом телефоне, даже если вы в семье.</p>';
+  return html;
+}
+
+function renderFamilyOnboarding() {
+  const screen = $('#screen');
+  screen.innerHTML = viewFamilyOnboard();
+  $('#tabbar').innerHTML = '';
+  $('#headerBadge').textContent = '';
+  if (lastTab !== '__family_onboard__') { screen.scrollTop = 0; lastTab = '__family_onboard__'; }
+}
+
+/* ---------- панель «Моё | Семья» ---------- */
+
+function renderSpaceBar() {
+  const el = $('#spacebar');
+  if (!el) return;
+  const inFam = space === 'family' && fam && fam.info;
+  let right = '';
+  if (inFam) {
+    const dirty = !!(fam.dirty && fam.dirty.length);
+    const st = (syncBusy || dirty)
+      ? '<span class="sync-dot busy"></span>'
+      : (syncError ? '<span class="sync-dot off"></span>' : '<span class="sync-dot ok"></span>');
+    const human = syncError ? 'нет связи с облаком' : ((syncBusy || dirty) ? 'сохраняем…' : 'всё сохранено');
+    right = '<button class="fam-chip" data-action="familyInfo" title="' + esc(human) + '" aria-label="Семья: ' + esc(human) + '">' +
+      '<span class="fam-chip-name">' + esc(fam.info.name) + '</span>' + st + '<span class="fam-chip-more">›</span></button>';
+  } else if (space === 'family') {
+    right = '<span class="space-hint">общий раздел</span>';
+  }
+  el.innerHTML = '<div class="space-toggle">' +
+      '<button class="space-btn' + (space === 'my' ? ' active' : '') + '" data-action="space" data-space="my">' + uiIcon('user', 'space-ico') + '<span>Моё</span></button>' +
+      '<button class="space-btn' + (space === 'family' ? ' active' : '') + '" data-action="space" data-space="family">' + uiIcon('users', 'space-ico') + '<span>Семья</span></button>' +
+    '</div>' + right;
+  document.body.classList.toggle('family-mode', !!inFam);
+}
+
+/* ---------- панель семьи: код, участники, выход ---------- */
+
+function familyInviteUrl() {
+  const code = fam && fam.info ? fam.info.code : '';
+  return location.origin + location.pathname + '?family=' + encodeURIComponent(code);
+}
+
+function readInviteFromURL() {
+  try {
+    const m = location.search.match(/[?&]family=([A-Za-z0-9]{4,12})/);
+    return m ? m[1].toUpperCase() : '';
+  } catch (e) { return ''; }
+}
+
+function cleanInviteURL() {
+  try {
+    if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
+  } catch (e) {}
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) { return false; }
+}
+
+async function shareFamily() {
+  if (!fam || !fam.info) return;
+  const url = familyInviteUrl();
+  const text = 'Присоединяйся к нашему семейному меню в приложении «Что приготовить». Код: ' + fam.info.code + '\n' + url;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Семейное меню «' + fam.info.name + '»', text: text, url: url }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  const ok = await copyText(text);
+  toast(ok ? 'Ссылка-приглашение скопирована' : 'Скопируйте код вручную');
+}
+
+async function copyFamilyCode() {
+  if (!fam || !fam.info) return;
+  const ok = await copyText(fam.info.code);
+  toast(ok ? 'Код скопирован' : 'Не удалось скопировать');
+}
+
+function openFamilySheet() {
+  if (!fam || !fam.info) return;
+  const info = fam.info;
+  const me = (session && session.user_id) || '';
+  const members = (fam.members || []).slice();
+
+  let membersHtml;
+  if (members.length) {
+    membersHtml = members.map(function (m) {
+      const nm = String((m && m.name) || 'Участник');
+      const isMe = !!(m && m.user_id && m.user_id === me);
+      const initial = Array.from(nm.trim())[0] || '🙂';
+      return '<div class="fam-member"><span class="fam-avatar">' + esc(initial.toUpperCase()) + '</span>' +
+        '<span class="fam-member-name">' + esc(nm) + (isMe ? ' <em>· это вы</em>' : '') + '</span></div>';
+    }).join('');
+  } else {
+    membersHtml = '<div class="fam-member"><span class="fam-avatar">🙂</span><span class="fam-member-name">Вы</span></div>';
+  }
+
+  const status = syncError
+    ? '<div class="ai-error">' + esc(syncError) + '</div>'
+    : '<div class="fam-sync-line"><span class="sync-dot ' + ((syncBusy || (fam.dirty && fam.dirty.length)) ? 'busy' : 'ok') + '"></span>' +
+      ((syncBusy || (fam.dirty && fam.dirty.length)) ? 'Синхронизируем с облаком…' : 'Всё сохранено в облаке') + '</div>';
+
+  const html = '<div class="backdrop" data-action="close"></div><div class="sheet" id="familySheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">👨‍👩‍👧</div>' +
+    '<div class="sheet-title"><h2>' + esc(info.name) + '</h2>' +
+    '<div class="dish-meta">семейное меню · ' + (members.length ? 'участников: ' + members.length : 'пока только вы') + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body">' +
+      '<div class="fam-code-card">' +
+        '<div class="fam-code-label">Код приглашения</div>' +
+        '<div class="fam-code">' + esc(info.code) + '</div>' +
+        '<div class="fam-code-actions">' +
+          '<button class="btn btn-primary btn-sm grow" data-action="famShare">📤 Поделиться ссылкой</button>' +
+          '<button class="btn btn-sm" data-action="famCopyCode">Скопировать код</button>' +
+        '</div>' +
+      '</div>' +
+      '<p class="ai-lead">Отправьте ссылку или код близким: пусть откроют приложение, введут код — и присоединятся. Меню, продукты и покупки у всех участников будут общими.</p>' +
+      '<h4>Участники</h4><div class="fam-members">' + membersHtml + '</div>' +
+      '<div class="fam-rules"><b>Общее:</b> продукты, меню на неделю, покупки и «Не то».<br><b>Личное:</b> избранное, ключ ИИ и сам раздел «Моё» на этом телефоне.</div>' +
+      status +
+      '<p class="fam-tiny">Вход анонимный — без почты и пароля. Если очистить данные браузера, устройство выйдет из семьи; присоединиться можно снова по коду.</p>' +
+    '</div>' +
+    '<div class="sheet-foot">' +
+      '<button class="btn grow" data-action="close">Закрыть</button>' +
+      '<button class="btn btn-danger grow" data-action="famLeaveAsk">Выйти из семьи</button>' +
+    '</div></div>';
+  sheetSig = familySheetSig();
+  showModal(html);
+}
+
+function familySheetSig() {
+  return JSON.stringify({
+    e: syncError,
+    b: syncBusy,
+    d: !!(fam && fam.dirty && fam.dirty.length),
+    m: (fam && fam.members) || [],
+    i: (fam && fam.info) || null
+  });
+}
+
+function refreshOpenFamilySheet() {
+  if ($('#familySheet') && sheetSig !== familySheetSig()) openFamilySheet();
+}
+
+function openLeaveConfirm() {
+  const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">🚪</div>' +
+    '<div class="sheet-title"><h2>Выйти из семьи?</h2>' +
+    '<div class="dish-meta">' + esc(fam && fam.info ? fam.info.name : '') + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body"><p class="ai-lead">Общие меню, продукты и покупки останутся у остальных участников. На этом телефоне снова откроется ваш личный раздел «Моё» — его данные не изменятся.</p></div>' +
+    '<div class="sheet-foot">' +
+      '<button class="btn grow" data-action="close">Остаться</button>' +
+      '<button class="btn btn-danger grow" data-action="famLeave">Выйти</button>' +
+    '</div></div>';
+  showModal(html);
+}
+
+/* ---------- изменения ---------- */
+
+function addProduct(name) {
+  const n = String(name || '').trim();
+  if (!n) return;
+  const c = canon(n);
+  if (state.excluded.some(function (x) { return canon(x) === c; })) {
+    toast('Этот продукт в исключениях');
+    return;
+  }
+  if (state.products.some(function (x) { return canon(x) === c; })) return;
+  state.products.push(n);
+  save();
+  render();
+}
+
+function removeProduct(name) {
+  const c = canon(name);
+  state.products = state.products.filter(function (p) { return canon(p) !== c; });
+  save();
+  render();
+}
+
+function addExcluded(name) {
+  const n = String(name || '').trim();
+  if (!n) return;
+  const c = canon(n);
+  if (state.excluded.some(function (x) { return canon(x) === c; })) return;
+  state.excluded.push(n);
+  state.products = state.products.filter(function (p) { return canon(p) !== c; });
+  cleanPlan();
+  save();
+  render();
+  if (picker) renderPicker();
+  toast('Продукт исключён из подбора');
+}
+
+function removeExcluded(name) {
+  const c = canon(name);
+  state.excluded = state.excluded.filter(function (p) { return canon(p) !== c; });
+  save();
+  render();
+  if (picker) renderPicker();
+}
+
+function toggleFav(id) {
+  const i = state.favorites.indexOf(id);
+  if (i === -1) {
+    state.favorites.unshift(id);
+    toast('Добавлено в избранное');
+  } else {
+    state.favorites.splice(i, 1);
+    toast('Убрано из избранного');
+  }
+  save();
+  render();
+  if (openId === id) openDish(id, openTarget);
+}
+
+function markBad(id) {
+  if (state.dislikes.indexOf(id) === -1) state.dislikes.push(id);
+  state.favorites = state.favorites.filter(function (x) { return x !== id; });
+  cleanPlan();
+  save();
+  closeModal();
+  render();
+  if (picker) renderPicker();
+  toast('Больше не предложим это блюдо');
+}
+
+function restore(id) {
+  state.dislikes = state.dislikes.filter(function (x) { return x !== id; });
+  save();
+  closeModal();
+  render();
+  if (picker) renderPicker();
+  toast('Блюдо вернулось в подбор');
+}
+
+function assignSlot(day, meal, id) {
+  if (!id || !byId(id)) return;
+  const prev = slotOf(id);
+  if (prev) state.plan[prev.day][prev.meal] = null;
+  state.plan[day][meal] = id;
+  save();
+  closeModal();
+  if (picker) closePicker();
+  activeTab = 'plan';
+  state.tab = 'plan';
+  render();
+  const inf = info(byId(id));
+  const moved = prev && (prev.day !== day || prev.meal !== meal);
+  toast((moved ? 'Перенесено в меню' : 'Добавлено в меню') +
+    (inf.missing.length ? ' · докупить: ' + inf.missing.length : ''));
+}
+
+function clearSlot(day, meal) {
+  state.plan[day][meal] = null;
+  save();
+  closeModal();
+  render();
+  if (picker) renderPicker();
+  toast('Убрано из меню');
+}
+
+function removeFromPlan(id) {
+  state.plan.forEach(function (d) {
+    MEAL_SLOTS.forEach(function (m) {
+      if (d[m.key] === id) d[m.key] = null;
+    });
+  });
+  save();
+  closeModal();
+  render();
+  if (picker) renderPicker();
+  toast('Убрано из меню');
+}
+
+function toggleCheck(key) {
+  state.checked[key] = !state.checked[key];
+  save();
+  render();
+}
+
+function setTab(tab) {
+  activeTab = tab;
+  state.tab = tab;
+  save();
+  render();
+}
+
+/* ---------- экраны ---------- */
+
+/* Линейные иконки интерфейса (в стиле скриншота: тонкий штрих, скругления) */
+const UI_ICONS = {
+  products: '<path d="M4.5 9.5h15l-1.3 9.2a2.2 2.2 0 0 1-2.2 1.9H8a2.2 2.2 0 0 1-2.2-1.9L4.5 9.5Z"/><path d="M8.6 9.5 10 4.6h4l1.4 4.9"/><path d="M9.8 13.4v3.2M14.2 13.4v3.2"/>',
+  plan: '<rect x="3.2" y="5.2" width="17.6" height="15.6" rx="4"/><path d="M8 3.2v4M16 3.2v4M3.2 10h17.6"/><path d="M8 14.2h3.2M8 17.2h6.4"/>',
+  shop: '<path d="M3.2 4.2h2.1l2.2 10.1a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6l1.5-7.3H6"/><circle cx="9.6" cy="19.6" r="1.4"/><circle cx="17.4" cy="19.6" r="1.4"/>',
+  fav: '<path d="M12 20.1S4.2 15.6 4.2 9.9A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 7.8 3.2c0 5.7-7.8 10.2-7.8 10.2Z"/>',
+  favFill: '<path d="M12 20.1S4.2 15.6 4.2 9.9A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 7.8 3.2c0 5.7-7.8 10.2-7.8 10.2Z" fill="currentColor"/>',
+  bad: '<path d="M7.5 13.5V4.8h8.2a1.8 1.8 0 0 1 1.8 1.5l.9 4.2a1.8 1.8 0 0 1-1.8 2.2h-3.2l.6 3.1a2.1 2.1 0 0 1-4.1 1l-1.4-3.3H7.5Z"/><path d="M7.5 4.8H4.8v8.7h2.7"/>',
+  user: '<circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 20c.5-3.4 3-5.4 6.6-5.4s6.1 2 6.6 5.4"/>',
+  users: '<circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.2 19.4c.5-3.1 2.7-4.9 6-4.9s5.5 1.8 6 4.9"/><path d="M15.2 5.8a3 3 0 0 1 0 5.6M17.4 14.7c1.9.4 3.1 1.9 3.4 4.2"/>'
+};
+
+function uiIcon(name, cls) {
+  return '<svg class="' + (cls || 'ui-ico') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    (UI_ICONS[name] || '') + '</svg>';
+}
+
+function plusIcon(cls) {
+  return '<svg class="' + (cls || 'plus-ico') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5.4v13.2M5.4 12h13.2"/></svg>';
+}
+
+const TABS = [
+  { id: 'products', icon: 'products', label: 'Продукты' },
+  { id: 'plan', icon: 'plan', label: 'Меню' },
+  { id: 'shop', icon: 'shop', label: 'Покупки' },
+  { id: 'fav', icon: 'fav', label: 'Избранное' },
+  { id: 'bad', icon: 'bad', label: 'Не то' }
+];
+
+function emptyState(emoji, title, text, tab, label) {
+  return '<div class="empty">' +
+    '<div class="empty-emoji">' + emoji + '</div>' +
+    '<div class="empty-title">' + title + '</div>' +
+    '<div class="empty-text">' + text + '</div>' +
+    (tab ? '<button class="btn btn-block" data-action="tab" data-tab="' + tab + '">' + label + '</button>' : '') +
+  '</div>';
+}
+
+function dishCard(r, opts) {
+  opts = opts || {};
+  const tags = [];
+  if (r.time <= 30) tags.push('быстро');
+  tags.push(r.cat.toLowerCase());
+  const badge = opts.badge ? '<span class="dish-badge">' + esc(opts.badge) + '</span>' : '';
+  const t = opts.target
+    ? ' data-day="' + opts.target.day + '" data-meal="' + opts.target.meal + '"'
+    : '';
+
+  return '<button class="dish" data-action="openDish" data-id="' + r.id + '"' + t + '>' +
+    '<div class="dish-emoji">' + r.emoji + '</div>' +
+    '<div class="dish-body">' +
+      '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
+      '<div class="dish-meta">' + r.time + ' мин · ' + r.servings + ' ' + plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div>' +
+      '<div class="dish-tags">' + tags.map(function (t) { return '<span class="tag">' + t + '</span>'; }).join('') + '</div>' +
+    '</div>' +
+    '<div class="chev">›</div>' +
+  '</button>';
+}
+
+function pickCard(r, opts) {
+  opts = opts || {};
+  const badge = opts.badge ? '<span class="dish-badge">' + esc(opts.badge) + '</span>' : '';
+  const sub = opts.sub
+    ? '<div class="dish-sub' + (opts.warn ? ' warn' : '') + '">' + esc(opts.sub) + '</div>'
+    : '';
+  return '<button class="dish" data-action="pickDish" data-id="' + r.id + '">' +
+    '<div class="dish-emoji">' + r.emoji + '</div>' +
+    '<div class="dish-body">' +
+      '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
+      '<div class="dish-meta">' + r.time + ' мин · ' + r.servings + ' ' + plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div>' +
+      sub +
+    '</div>' +
+    '<div class="chev">›</div>' +
+  '</button>';
+}
+
+function slotButton(day, meal) {
+  const p = pickerDishes(meal.key);
+  let sub;
+  if (p.ready.length) {
+    sub = p.ready.length + ' ' + plural(p.ready.length, 'вариант', 'варианта', 'вариантов') + ' из ваших продуктов';
+  } else if (p.almost.length) {
+    sub = 'есть варианты с докупкой';
+  } else {
+    sub = 'пока нечего предложить';
+  }
+  return '<button class="slot" data-action="pick" data-day="' + day + '" data-meal="' + meal.key + '">' +
+    '<span class="slot-plus" aria-hidden="true">' + plusIcon('slot-plus-ico') + '</span>' +
+    '<span class="slot-text"><b>Выбрать блюдо</b><small>' + sub + '</small></span>' +
+    '<span class="chev">›</span>' +
+  '</button>';
+}
+
+function viewProducts() {
+  const total = state.products.length;
+  const ready = readyMeatCount();
+  const quick = SUGGEST_PRODUCTS.filter(function (n) { return !hasProduct(n) && !isExcluded(n); }).slice(0, 10);
+
+  const groups = {};
+  state.products.forEach(function (p) {
+    const c = catOf(p);
+    (groups[c] = groups[c] || []).push(p);
+  });
+
+  let html = '';
+  html += '<section class="hero"><h1>Что у вас есть?</h1>' +
+    '<p>Добавьте продукты из холодильника и шкафа — а потом выберете блюда в меню: обед и ужин каждый день.</p></section>';
+
+  html += '<form class="add-row" id="addForm" autocomplete="off">' +
+    '<input id="prodInput" list="prodList" placeholder="Например, курица" />' +
+    '<button class="add-btn" type="submit" aria-label="Добавить">' + plusIcon('add-plus-ico') + '</button></form>';
+  html += '<datalist id="prodList">' + Object.keys(ING_CAT)
+    .filter(function (n) { return !isStaple(n); })
+    .map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>';
+
+  if (quick.length) {
+    html += '<div class="section"><div class="section-head"><span>Быстро добавить</span></div><div class="chips">' +
+      quick.map(function (n) {
+        return '<button class="chip add" data-action="addProduct" data-name="' + esc(n) + '">+ ' + esc(n) + '</button>';
+      }).join('') + '</div></div>';
+  }
+
+  if (total) {
+    html += '<div class="section"><div class="section-head"><span>В наличии</span><span class="count">' + total + '</span></div>';
+    CAT_ORDER.forEach(function (c) {
+      const list = groups[c];
+      if (!list) return;
+      html += '<div class="cat-label">' + c + '</div><div class="chips">' +
+        list.map(function (p) {
+          return '<span class="chip on">' + esc(p) +
+            '<button class="chip-x" data-action="removeProduct" data-name="' + esc(p) + '" aria-label="Убрать">×</button></span>';
+        }).join('') + '</div>';
+    });
+    html += '</div>';
+  } else {
+    html += '<div class="hint-card"><span>💡</span><p>Начните с 5–7 продуктов: например, курица, фарш, картофель, лук, помидоры и рис.</p></div>';
+  }
+
+  html += '<div class="section"><div class="section-head"><span>Исключить продукты</span></div>' +
+    '<p class="section-note">Аллергия или просто не любите — блюда с этими продуктами не предложим.</p>' +
+    '<form class="add-row small" id="excForm" autocomplete="off">' +
+    '<input id="excInput" list="prodList" placeholder="Что исключить?" />' +
+    '<button class="add-btn" type="submit" aria-label="Исключить">' + plusIcon('add-plus-ico') + '</button></form>';
+  if (state.excluded.length) {
+    html += '<div class="chips">' + state.excluded.map(function (p) {
+      return '<span class="chip bad">' + esc(p) +
+        '<button class="chip-x" data-action="removeExcluded" data-name="' + esc(p) + '" aria-label="Вернуть">×</button></span>';
+    }).join('') + '</div>';
+  }
+  html += '</div>';
+
+  html += '<div class="cta"><div class="cta-note">' +
+    (ready ? 'Сейчас доступно ' + ready + ' ' + plural(ready, 'мясное блюдо', 'мясных блюда', 'мясных блюд')
+           : 'Пока не хватает продуктов ни на одно блюдо с мясом') +
+    '</div><button class="btn btn-primary btn-block" data-action="openMenu"' + (total ? '' : ' disabled') +
+    '>Перейти к меню</button></div>';
+
+  return html;
+}
+
+function viewPlan() {
+  if (!state.products.length) {
+    return emptyState('🧺', 'Пока пусто', 'Добавьте продукты, и мы покажем, какие мясные блюда можно приготовить.', 'products', 'Добавить продукты');
+  }
+
+  const filled = filledCount();
+  const totalSlots = DAYS * MEAL_SLOTS.length;
+  const possible = potentialDays();
+
+  let note;
+  if (filled === totalSlots) note = 'Полная неделя собрана — приятной готовки!';
+  else if (!possible) note = 'Добавьте продукты или мясо — и появятся блюда для выбора.';
+  else if (possible < DAYS) note = 'Продуктов хватает на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') + '. Остальные блюда можно выбрать с докупкой — они попадут в «Покупки».';
+  else note = 'Нажмите на «Обед» или «Ужин» в нужный день и выберите блюдо из списка.';
+
+  let html = '<div class="banner">' +
+    '<div class="banner-top"><div><div class="banner-kicker">Меню на неделю</div>' +
+    '<div class="banner-title">' + (possible ? 'Хватит на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') : 'Пока не из чего собрать') + '</div>' +
+    '<div class="banner-sub">Выбрано ' + filled + ' из ' + totalSlots + ' приёмов пищи</div></div>' +
+    '<div class="ring"><b>' + possible + '</b><span>/7</span></div></div>' +
+    '<div class="bar"><i style="width:' + Math.min(100, filled / totalSlots * 100) + '%"></i></div>' +
+    '<div class="banner-note">' + note + '</div></div>';
+
+  html += '<div class="days">';
+  state.plan.forEach(function (day, i) {
+    html += '<div class="day"><div class="day-label">День ' + (i + 1) + '</div>';
+    MEAL_SLOTS.forEach(function (m) {
+      const id = day[m.key];
+      const r = id && byId(id);
+      html += '<div class="meal-label">' + m.label + '</div>';
+      if (r) {
+        const inf = info(r);
+        const badge = inf.missing.length ? 'докупить ' + inf.missing.length : '';
+        html += dishCard(r, { badge: badge, target: { day: i, meal: m.key } });
+      } else {
+        html += slotButton(i, m);
+      }
+    });
+    html += '</div>';
+  });
+  html += '</div>';
+
+  return html;
+}
+
+function viewShop() {
+  if (!filledCount()) {
+    return emptyState('🛒', 'Пока нечего покупать', 'Выберите блюда в меню — и здесь появится список того, что нужно докупить.', 'plan', 'К меню');
+  }
+
+  const items = shopItems();
+  if (!items.length) {
+    return emptyState('✅', 'Всё есть', 'Для блюд в меню ничего покупать не нужно.', 'plan', 'К меню');
+  }
+
+  const done = items.filter(function (i) { return !!state.checked[canon(i.name)]; }).length;
+  let html = '<section class="hero small"><h1>Список покупок</h1><p>' +
+    done + ' из ' + items.length + ' уже куплено</p></section>' +
+    '<div class="bar wide"><i style="width:' + (done / items.length * 100) + '%"></i></div>';
+
+  const groups = {};
+  items.forEach(function (i) { (groups[i.cat] = groups[i.cat] || []).push(i); });
+
+  CAT_ORDER.forEach(function (c) {
+    if (!groups[c]) return;
+    html += '<div class="section"><div class="cat-label">' + c + '</div>';
+    groups[c].forEach(function (i) {
+      const key = canon(i.name);
+      const on = !!state.checked[key];
+      html += '<button class="shop-item' + (on ? ' done' : '') + '" data-action="check" data-key="' + esc(key) + '">' +
+        '<span class="checkbox">' + (on ? '✓' : '') + '</span>' +
+        '<span class="shop-name">' + esc(i.name) + '</span>' +
+        '<span class="shop-qty">' + esc(i.qty) + '</span></button>';
+    });
+    html += '</div>';
+  });
+
+  return html;
+}
+
+function viewFav() {
+  if (!state.favorites.length) {
+    return emptyState('❤️', 'Избранное пусто', 'Нажмите на сердечко в карточке блюда — и оно появится здесь.', 'plan', 'К меню');
+  }
+  return '<section class="hero small"><h1>Избранное</h1>' +
+    '<p>Блюда, которые вы отметили — легко найти и приготовить снова.</p></section>' +
+    '<div class="list">' + state.favorites.map(function (id) {
+      const r = byId(id);
+      return r ? dishCard(r, {}) : '';
+    }).join('') + '</div>';
+}
+
+function viewBad() {
+  if (!state.dislikes.length) {
+    return emptyState('👎', 'Здесь пусто', 'Блюда, которые не понравились, попадут сюда — и больше не будут предлагаться.', 'plan', 'К меню');
+  }
+  return '<section class="hero small"><h1>Не понравилось</h1>' +
+    '<p>Эти блюда больше не появятся в списке выбора. Можно вернуть любое обратно.</p></section>' +
+    '<div class="list">' + state.dislikes.map(function (id) {
+      const r = byId(id);
+      if (!r) return '';
+      return '<div class="bad-item">' + dishCard(r, {}) +
+        '<button class="btn btn-sm btn-block" data-action="restore" data-id="' + r.id + '">Вернуть в подбор</button></div>';
+    }).join('') + '</div>';
+}
+
+/* ---------- модальное окно ---------- */
+
+function showModal(html) {
+  const m = $('#modal');
+  const seq = ++modalSeq;
+  m.innerHTML = html;
+  m.hidden = false;
+  requestAnimationFrame(function () {
+    if (seq === modalSeq && !m.hidden) m.classList.add('open');
+  });
+}
+
+function closeModal() {
+  modalSeq++;
+  const m = $('#modal');
+  m.classList.remove('open');
+  openId = null;
+  openTarget = null;
+  pendingAIGenerate = false;
+  setTimeout(function () {
+    if (!m.classList.contains('open')) { m.hidden = true; m.innerHTML = ''; }
+  }, 220);
+}
+
+function openDish(id, target) {
+  const r = byId(id);
+  if (!r) return;
+  openId = id;
+  openTarget = target || null;
+
+  const inf = info(r);
+  const fav = state.favorites.indexOf(id) !== -1;
+  const bad = state.dislikes.indexOf(id) !== -1;
+  const slot = slotOf(id);
+
+  const ingHtml = r.ing.map(function (i) {
+    const have = i.opt || isStaple(i.n) || hasProduct(i.n);
+    return '<li class="' + (have ? 'have' : 'miss') + '">' +
+      '<span class="mark">' + (have ? '✓' : '🛒') + '</span>' +
+      '<span class="ing-name">' + esc(i.n) + (i.opt ? ' <em>по желанию</em>' : '') + '</span>' +
+      '<span class="ing-q">' + esc(i.q || '') + '</span></li>';
+  }).join('');
+
+  const stepsHtml = r.steps.map(function (s, i) {
+    return '<li><span class="num">' + (i + 1) + '</span><p>' + esc(s) + '</p></li>';
+  }).join('');
+
+  let foot = '<button class="btn icon-btn' + (fav ? ' active' : '') + '" data-action="fav" data-id="' + id + '" aria-label="В избранное">' + uiIcon(fav ? 'favFill' : 'fav', 'btn-ico') + '</button>' +
+    '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + ' Не то</button>';
+
+  if (openTarget) {
+    const cur = state.plan[openTarget.day][openTarget.meal];
+    if (cur === id) {
+      foot += '<button class="btn grow" data-action="removeSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">Убрать из меню</button>';
+    } else {
+      foot += '<button class="btn btn-primary grow" data-action="addToSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">' +
+        (cur ? 'Заменить' : 'Добавить') + '</button>';
+    }
+  } else if (bad) {
+    foot += '<button class="btn btn-primary grow" data-action="restore" data-id="' + id + '">Вернуть в подбор</button>';
+  } else if (slot) {
+    foot += '<button class="btn grow" data-action="removeFromPlan" data-id="' + id + '">Убрать из меню</button>';
+  } else {
+    foot += '<button class="btn btn-primary grow" data-action="chooseSlot" data-id="' + id + '">В меню</button>';
+  }
+
+  const targetNote = openTarget
+    ? '<div class="target-note">Добавляем: День ' + (openTarget.day + 1) + ' · ' + mealLabel(openTarget.meal) +
+      (slot && !(slot.day === openTarget.day && slot.meal === openTarget.meal)
+        ? ' · сейчас в меню: День ' + (slot.day + 1) + ' · ' + mealLabel(slot.meal) + ' (перенесём)'
+        : '') + '</div>'
+    : '';
+
+  const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">' + r.emoji + '</div>' +
+    '<div class="sheet-title"><h2>' + esc(r.title) + '</h2>' +
+    '<div class="dish-meta">' + r.time + ' мин · ' + r.servings + ' ' +
+    plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body">' +
+    '<div class="pills"><span class="tag">' + esc(r.cat.toLowerCase()) + '</span>' +
+    (r.time <= 30 ? '<span class="tag">быстро</span>' : '') +
+    '<span class="tag">с мясом</span>' +
+    (inf.missing.length
+      ? '<span class="tag warn">докупить ' + inf.missing.length + '</span>'
+      : '<span class="tag ok">всё есть</span>') + '</div>' +
+    targetNote +
+    '<h4>Ингредиенты</h4><ul class="ing-list">' + ingHtml + '</ul>' +
+    '<h4>Как готовить</h4><ol class="step-list">' + stepsHtml + '</ol></div>' +
+    '<div class="sheet-foot">' + foot + '</div>' +
+  '</div>';
+
+  showModal(html);
+}
+
+function openSlotChooser(id) {
+  const r = byId(id);
+  if (!r) return;
+  openId = null;
+  openTarget = null;
+
+  let html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">' + r.emoji + '</div>' +
+    '<div class="sheet-title"><h2>Куда добавить?</h2><div class="dish-meta">' + esc(r.title) + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body"><div class="slot-list">';
+
+  for (let d = 0; d < DAYS; d++) {
+    MEAL_SLOTS.forEach(function (m) {
+      const cur = state.plan[d][m.key];
+      const curR = cur && byId(cur);
+      html += '<button class="slot-row" data-action="assignSlot" data-day="' + d + '" data-meal="' + m.key + '" data-id="' + id + '">' +
+        '<span class="slot-day">День ' + (d + 1) + '</span>' +
+        '<span class="slot-meal">' + m.label + '</span>' +
+        '<span class="slot-cur">' + (curR ? 'занято: ' + esc(curR.title) : 'свободно') + '</span>' +
+        '</button>';
+    });
+  }
+
+  html += '</div></div></div>';
+  showModal(html);
+}
+
+/* ---------- экран выбора блюда для слота ---------- */
+
+function openPicker(day, meal) {
+  if (aiAbort) { const a = aiAbort; aiAbort = null; try { a.abort(); } catch (e) {} }
+  picker = { day: day, meal: meal, ai: [], aiLoading: false, aiError: '' };
+  renderPicker();
+  const el = $('#picker');
+  el.hidden = false;
+  requestAnimationFrame(function () {
+    if (picker) el.classList.add('open');
+  });
+}
+
+function closePicker() {
+  picker = null;
+  if (aiAbort) { const a = aiAbort; aiAbort = null; try { a.abort(); } catch (e) {} }
+  const el = $('#picker');
+  el.classList.remove('open');
+  setTimeout(function () {
+    if (!el.classList.contains('open')) { el.hidden = true; el.innerHTML = ''; }
+  }, 300);
+}
+
+function renderPicker() {
+  if (!picker) return;
+  prunePickerAI();
+  const el = $('#picker');
+  const prevBody = el.querySelector('.picker-body');
+  const prevScroll = prevBody ? prevBody.scrollTop : null;
+  const meal = picker.meal;
+  const p = pickerDishes(meal);
+  const cur = state.plan[picker.day][meal];
+
+  let html = '<div class="picker-head">' +
+    '<button class="back" data-action="closePicker" aria-label="Назад">‹</button>' +
+    '<div class="picker-titles"><div class="picker-kicker">День ' + (picker.day + 1) + ' · ' + mealLabel(meal) + '</div>' +
+    '<div class="picker-title">' + (cur ? 'Заменить блюдо' : 'Выберите блюдо') + '</div></div></div>' +
+    '<div class="picker-body">' +
+    '<div class="plan-tools">' +
+    '<button class="chip toggle' + (state.onlyQuick ? ' on' : '') + '" data-action="quick">⚡ до 30 мин</button>' +
+    '<span class="picker-note">только блюда с мясом</span></div>';
+
+  html += '<div class="section-head"><span>Можно приготовить сейчас</span><span class="count">' + p.ready.length + '</span></div>';
+  if (p.ready.length) {
+    p.ready.forEach(function (x) {
+      const s = slotOf(x.r.id);
+      const sub = s ? 'сейчас в меню: День ' + (s.day + 1) + ' · ' + mealLabel(s.meal) : '';
+      html += pickCard(x.r, { sub: sub });
+    });
+  } else {
+    html += '<div class="pick-empty">Из ваших продуктов сейчас нет готовых мясных блюд на ' + mealLabel(meal).toLowerCase() + '. Посмотрите варианты с докупкой ниже.</div>';
+  }
+
+  html += '<div class="section-head pick-second"><span>Докупить — и приготовить</span><span class="count">' + p.almost.length + '</span></div>';
+  if (p.almost.length) {
+    p.almost.forEach(function (x) {
+      html += pickCard(x.r, {
+        badge: 'докупить ' + x.missing.length,
+        warn: true,
+        sub: 'не хватает: ' + x.missing.map(function (m) { return m.n; }).join(', ')
+      });
+    });
+  } else {
+    html += '<div class="pick-empty">Нет блюд, для которых не хватало бы 1–2 продуктов.</div>';
+  }
+
+  html += aiBoxHtml();
+  html += '</div>';
+  el.innerHTML = html;
+  const newBody = el.querySelector('.picker-body');
+  if (newBody) {
+    if (prevScroll !== null) newBody.scrollTop = prevScroll;
+    else newBody.scrollTop = 0;
+  }
+}
+
+/* ---------- рендер ---------- */
+
+function renderTabs() {
+  $('#tabbar').innerHTML = TABS.map(function (t) {
+    return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-action="tab" data-tab="' + t.id + '">' +
+      '<span class="ico">' + uiIcon(t.icon, 'tab-ico') + '</span><span class="tab-label">' + t.label + '</span></button>';
+  }).join('');
+}
+
+function renderHeader() {
+  if (space === 'family' && !(fam && fam.info)) {
+    $('#headerBadge').textContent = '';
+    return;
+  }
+  const ready = state.products.length ? readyMeatCount() : 0;
+  $('#headerBadge').textContent = ready ? ready + ' ' + plural(ready, 'блюдо', 'блюда', 'блюд') : '';
+}
+
+function render() {
+  renderSpaceBar();
+  if (space === 'family' && !(fam && fam.info)) {
+    renderFamilyOnboarding();
+    return;
+  }
+  const screen = $('#screen');
+  let html = '';
+
+  if (activeTab === 'products') html = viewProducts();
+  else if (activeTab === 'plan') html = viewPlan();
+  else if (activeTab === 'shop') html = viewShop();
+  else if (activeTab === 'fav') html = viewFav();
+  else html = viewBad();
+
+  screen.innerHTML = html;
+  if (lastTab !== activeTab) { screen.scrollTop = 0; lastTab = activeTab; }
+  renderTabs();
+  renderHeader();
+}
+
+/* ---------- события ---------- */
+
+document.addEventListener('click', function (e) {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const a = el.dataset.action;
+
+  if (a === 'tab') {
+    setTab(el.dataset.tab);
+  } else if (a === 'openMenu') {
+    setTab('plan');
+  } else if (a === 'addProduct') {
+    addProduct(el.dataset.name);
+  } else if (a === 'removeProduct') {
+    removeProduct(el.dataset.name);
+  } else if (a === 'addExcluded') {
+    addExcluded(el.dataset.name);
+  } else if (a === 'removeExcluded') {
+    removeExcluded(el.dataset.name);
+  } else if (a === 'pick') {
+    openPicker(Number(el.dataset.day), el.dataset.meal);
+  } else if (a === 'closePicker') {
+    closePicker();
+  } else if (a === 'pickDish') {
+    openDish(el.dataset.id, picker ? { day: picker.day, meal: picker.meal } : null);
+  } else if (a === 'openDish') {
+    const target = el.dataset.day !== undefined && el.dataset.meal
+      ? { day: Number(el.dataset.day), meal: el.dataset.meal }
+      : null;
+    openDish(el.dataset.id, target);
+  } else if (a === 'close') {
+    closeModal();
+  } else if (a === 'fav') {
+    toggleFav(el.dataset.id);
+  } else if (a === 'bad') {
+    markBad(el.dataset.id);
+  } else if (a === 'restore') {
+    restore(el.dataset.id);
+  } else if (a === 'addToSlot') {
+    assignSlot(Number(el.dataset.day), el.dataset.meal, openId);
+  } else if (a === 'removeSlot') {
+    clearSlot(Number(el.dataset.day), el.dataset.meal);
+  } else if (a === 'removeFromPlan') {
+    removeFromPlan(el.dataset.id);
+  } else if (a === 'chooseSlot') {
+    openSlotChooser(el.dataset.id);
+  } else if (a === 'assignSlot') {
+    assignSlot(Number(el.dataset.day), el.dataset.meal, el.dataset.id);
+  } else if (a === 'quick') {
+    state.onlyQuick = !state.onlyQuick;
+    save();
+    render();
+    if (picker) renderPicker();
+  } else if (a === 'check') {
+    toggleCheck(el.dataset.key);
+  } else if (a === 'aiGenerate') {
+    runAI();
+  } else if (a === 'aiSettings') {
+    openAISettings(false);
+  } else if (a === 'aiSave') {
+    saveAISettings();
+  } else if (a === 'aiClear') {
+    clearAIKey();
+  } else if (a === 'closeAI') {
+    closeModal();
+  } else if (a === 'space') {
+    switchSpace(el.dataset.space);
+  } else if (a === 'famCreate') {
+    famCreateFlow();
+  } else if (a === 'famJoin') {
+    famJoinFlow();
+  } else if (a === 'familyInfo') {
+    openFamilySheet();
+  } else if (a === 'famShare') {
+    shareFamily();
+  } else if (a === 'famCopyCode') {
+    copyFamilyCode();
+  } else if (a === 'famLeaveAsk') {
+    openLeaveConfirm();
+  } else if (a === 'famLeave') {
+    leaveFamilyFlow();
+  }
+});
+
+document.addEventListener('input', function (e) {
+  const t = e.target;
+  if (!t || !t.id) return;
+  if (t.id === 'famCode') {
+    const v = t.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    if (t.value !== v) t.value = v;
+    famDraft.code = v;
+  } else if (t.id === 'famName') {
+    famDraft.name = t.value;
+  } else if (t.id === 'famMember') {
+    famDraft.member = t.value;
+  } else if (t.id === 'famMember2') {
+    famDraft.member2 = t.value;
+  }
+});
+
+window.addEventListener('online', function () {
+  if (space === 'family' && fam && fam.info) {
+    syncError = '';
+    syncFamily({ manual: true });
+  }
+});
+
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden && space === 'family' && fam && fam.info && !syncBusy) syncFamily();
+});
+
+document.addEventListener('change', function (e) {
+  if (!e.target || e.target.id !== 'aiProvider') return;
+  const prov = e.target.value;
+  const def = AI_PROVIDERS[prov] || AI_PROVIDERS.gemini;
+  const modelEl = $('#aiModel');
+  if (modelEl) modelEl.value = def.model || '';
+  const wrap = $('#aiCustomWrap');
+  if (wrap) wrap.hidden = prov !== 'custom';
+  const hint = $('#aiHint');
+  if (hint) hint.innerHTML = def.hint;
+});
+
+document.addEventListener('submit', function (e) {
+  e.preventDefault();
+  if (e.target.id === 'addForm') {
+    const input = $('#prodInput');
+    addProduct(input.value);
+  } else if (e.target.id === 'excForm') {
+    const input = $('#excInput');
+    addExcluded(input.value);
+  }
+});
+
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') {
+    if (openId || !$('#modal').hidden) closeModal();
+    else if (picker) closePicker();
+  }
+});
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1900);
+}
+
+/* ---------- старт ---------- */
+
+if (firstRun) {
+  myState.products = SEED_PRODUCTS.slice();
+  myState.tab = 'plan';
+  try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
+  if (space === 'my') { state = myState; activeTab = 'plan'; }
+}
+
+/* Переход по ссылке-приглашению: ?family=K7M2QX */
+if (pendingInvite) {
+  if (space !== 'family') {
+    space = 'family';
+    state = myState;
+    activeTab = 'plan';
+  }
+  cleanInviteURL();
+}
+
+if (TABS.every(function (t) { return t.id !== activeTab; })) activeTab = 'products';
+
+if (space === 'family' && fam && fam.info) {
+  startFamilySync();
+  syncFamily({ manual: true });
+}
+render();

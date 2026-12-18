@@ -1,0 +1,234 @@
+-- ============================================================
+--  «Что приготовить» · раздел «Семья»
+--  Один раз выполните весь этот скрипт в Supabase:
+--  Project → SQL Editor → New query → вставить → Run.
+--  Скрипт безопасно запускать повторно.
+-- ============================================================
+
+-- 1. Таблицы -------------------------------------------------
+
+create table if not exists public.families (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default 'Семья',
+  code text not null unique,
+  created_by uuid not null default auth.uid(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.family_members (
+  family_id uuid not null references public.families(id) on delete cascade,
+  user_id uuid not null default auth.uid(),
+  name text not null default 'Участник',
+  joined_at timestamptz not null default now(),
+  primary key (family_id, user_id)
+);
+
+create table if not exists public.family_state (
+  family_id uuid not null references public.families(id) on delete cascade,
+  key text not null,
+  value jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  updated_by uuid,
+  primary key (family_id, key)
+);
+
+create index if not exists family_members_user_idx on public.family_members (user_id);
+
+-- 2. Доступ к таблицам ---------------------------------------
+
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.families, public.family_members, public.family_state to authenticated;
+revoke all on public.families, public.family_members, public.family_state from anon;
+
+-- 3. Проверка членства (используется в правилах RLS) ----------
+
+create or replace function public.is_family_member(fid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from public.family_members m
+    where m.family_id = fid and m.user_id = auth.uid()
+  );
+$$;
+
+revoke all on function public.is_family_member(uuid) from public, anon;
+grant execute on function public.is_family_member(uuid) to authenticated;
+
+-- 4. RLS: видно только участникам своей семьи -----------------
+
+alter table public.families enable row level security;
+alter table public.family_members enable row level security;
+alter table public.family_state enable row level security;
+
+drop policy if exists "families_select_members" on public.families;
+create policy "families_select_members" on public.families
+  for select to authenticated
+  using (public.is_family_member(id));
+
+drop policy if exists "members_select_same" on public.family_members;
+create policy "members_select_same" on public.family_members
+  for select to authenticated
+  using (public.is_family_member(family_id));
+
+drop policy if exists "state_select_members" on public.family_state;
+create policy "state_select_members" on public.family_state
+  for select to authenticated
+  using (public.is_family_member(family_id));
+
+drop policy if exists "state_insert_members" on public.family_state;
+create policy "state_insert_members" on public.family_state
+  for insert to authenticated
+  with check (public.is_family_member(family_id));
+
+drop policy if exists "state_update_members" on public.family_state;
+create policy "state_update_members" on public.family_state
+  for update to authenticated
+  using (public.is_family_member(family_id))
+  with check (public.is_family_member(family_id));
+
+drop policy if exists "state_delete_members" on public.family_state;
+create policy "state_delete_members" on public.family_state
+  for delete to authenticated
+  using (public.is_family_member(family_id));
+
+-- 5. Служебная функция: выйти из всех семей -------------------
+--    (вызывается только из функций ниже, снаружи недоступна)
+
+create or replace function public._leave_all_families(p_uid uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  r record;
+begin
+  for r in select family_id from public.family_members where user_id = p_uid loop
+    delete from public.family_members where family_id = r.family_id and user_id = p_uid;
+    if not exists (select 1 from public.family_members where family_id = r.family_id) then
+      delete from public.families where id = r.family_id;
+    end if;
+  end loop;
+end;
+$$;
+
+revoke all on function public._leave_all_families(uuid) from public, anon, authenticated;
+
+-- 6. Создать семью (возвращает id, name, code) ----------------
+
+create or replace function public.create_family(p_name text default 'Семья', p_member_name text default 'Участник')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_code text;
+  v_id uuid;
+  v_name text;
+  v_member text;
+  v_chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  i int;
+begin
+  if v_uid is null then raise exception 'not_authenticated'; end if;
+  v_name := left(coalesce(nullif(btrim(p_name), ''), 'Семья'), 40);
+  v_member := left(coalesce(nullif(btrim(p_member_name), ''), 'Участник'), 30);
+
+  perform public._leave_all_families(v_uid);
+
+  loop
+    v_code := '';
+    for i in 1..6 loop
+      v_code := v_code || substr(v_chars, 1 + floor(random() * length(v_chars))::int, 1);
+    end loop;
+    exit when not exists (select 1 from public.families where code = v_code);
+  end loop;
+
+  insert into public.families (name, code, created_by)
+  values (v_name, v_code, v_uid)
+  returning id into v_id;
+
+  insert into public.family_members (family_id, user_id, name)
+  values (v_id, v_uid, v_member);
+
+  return jsonb_build_object('id', v_id, 'name', v_name, 'code', v_code);
+end;
+$$;
+
+revoke all on function public.create_family(text, text) from public, anon;
+grant execute on function public.create_family(text, text) to authenticated;
+
+-- 7. Присоединиться по коду приглашения -----------------------
+
+create or replace function public.join_family(p_code text, p_member_name text default 'Участник')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_code text;
+  v_id uuid;
+  v_name text;
+  v_fcode text;
+  v_member text;
+begin
+  if v_uid is null then raise exception 'not_authenticated'; end if;
+
+  v_code := upper(regexp_replace(coalesce(p_code, ''), '\s+', '', 'g'));
+  if v_code = '' then raise exception 'code_not_found'; end if;
+
+  select id, name, code into v_id, v_name, v_fcode
+  from public.families where code = v_code;
+  if v_id is null then raise exception 'code_not_found'; end if;
+
+  v_member := left(coalesce(nullif(btrim(p_member_name), ''), 'Участник'), 30);
+
+  -- уже в этой семье — просто обновим имя
+  if exists (select 1 from public.family_members where family_id = v_id and user_id = v_uid) then
+    update public.family_members set name = v_member
+    where family_id = v_id and user_id = v_uid;
+    return jsonb_build_object('id', v_id, 'name', v_name, 'code', v_fcode);
+  end if;
+
+  -- один пользователь — одна семья: из предыдущей выходим
+  perform public._leave_all_families(v_uid);
+
+  insert into public.family_members (family_id, user_id, name)
+  values (v_id, v_uid, v_member);
+
+  return jsonb_build_object('id', v_id, 'name', v_name, 'code', v_fcode);
+end;
+$$;
+
+revoke all on function public.join_family(text, text) from public, anon;
+grant execute on function public.join_family(text, text) to authenticated;
+
+-- 8. Выйти из семьи --------------------------------------------
+
+create or replace function public.leave_family()
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then raise exception 'not_authenticated'; end if;
+  perform public._leave_all_families(v_uid);
+end;
+$$;
+
+revoke all on function public.leave_family() from public, anon;
+grant execute on function public.leave_family() to authenticated;
+
+-- 9. Сообщаем API, что появились новые таблицы и функции ------
+
+notify pgrst, 'reload schema';
