@@ -84,6 +84,12 @@ function aiProviderShort() {
 }
 
 const DAYS = 7;
+const WEEKDAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
+
+function dayName(i) {
+  return WEEKDAYS[i] || ('День ' + (i + 1));
+}
+
 const MEAL_SLOTS = [
   { key: 'breakfast', label: 'Завтрак' },
   { key: 'lunch', label: 'Обед' },
@@ -1852,7 +1858,7 @@ function viewPlan() {
 
   html += '<div class="days">';
   state.plan.forEach(function (day, i) {
-    html += '<div class="day"><div class="day-label">День ' + (i + 1) + '</div>';
+    html += '<div class="day"><div class="day-label">' + esc(dayName(i)) + '</div>';
     MEAL_SLOTS.forEach(function (m) {
       const ids = sortIdsByCourse(slotIds(i, m.key));
       html += '<div class="meal-label">' + m.label +
@@ -2019,8 +2025,8 @@ function openDish(id, target) {
   const kindTag = kind === 'мясо' ? 'с мясом' : (kind === 'рыба' ? 'с рыбой' : 'без мяса');
   const targetNote = openTarget
     ? '<div class="target-note">' + (inTarget
-        ? 'Это блюдо уже в меню: День ' + (openTarget.day + 1) + ' · ' + mealLabel(openTarget.meal)
-        : 'Добавляем: День ' + (openTarget.day + 1) + ' · ' + mealLabel(openTarget.meal) +
+        ? 'Это блюдо уже в меню: ' + esc(dayName(openTarget.day)) + ' · ' + mealLabel(openTarget.meal)
+        : 'Добавляем: ' + esc(dayName(openTarget.day)) + ' · ' + mealLabel(openTarget.meal) +
           (targetNames.length ? ' · в приёме уже: ' + esc(targetNames.join(', ')) : '')) + '</div>'
     : '';
 
@@ -2071,7 +2077,7 @@ function openSlotChooser(id) {
       const already = curIds.indexOf(id) !== -1;
       const summary = already ? 'уже в меню' : (curNames.length ? 'в меню: ' + curNames.join(', ') : 'свободно');
       html += '<button class="slot-row' + (already ? ' already' : '') + '" data-action="assignSlot" data-day="' + d + '" data-meal="' + m.key + '" data-id="' + id + '">' +
-        '<span class="slot-day">День ' + (d + 1) + '</span>' +
+        '<span class="slot-day">' + esc(dayName(d)) + '</span>' +
         '<span class="slot-meal">' + m.label + '</span>' +
         '<span class="slot-cur">' + esc(summary) + '</span>' +
         '</button>';
@@ -2185,7 +2191,7 @@ function renderPicker() {
 
   function readyOpts(x) {
     const s = slotOf(x.r.id);
-    return { sub: s ? 'сейчас в меню: День ' + (s.day + 1) + ' · ' + mealLabel(s.meal) : '' };
+    return { sub: s ? 'сейчас в меню: ' + dayName(s.day) + ' · ' + mealLabel(s.meal) : '' };
   }
 
   function almostOpts(x) {
@@ -2198,7 +2204,7 @@ function renderPicker() {
 
   let html = '<div class="picker-head">' +
     '<button class="back" data-action="closePicker" aria-label="Назад">‹</button>' +
-    '<div class="picker-titles"><div class="picker-kicker">День ' + (picker.day + 1) + ' · ' + mealLabel(meal) + '</div>' +
+    '<div class="picker-titles"><div class="picker-kicker">' + esc(dayName(picker.day)) + ' · ' + mealLabel(meal) + '</div>' +
     '<div class="picker-title">' + (curIds.length ? 'Добавить ещё блюдо' : 'Выберите блюдо') + '</div></div></div>' +
     '<div class="picker-body">' +
     '<div class="plan-tools">' +

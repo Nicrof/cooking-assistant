@@ -1187,7 +1187,7 @@ button { font-family: inherit; }
   cursor: pointer;
 }
 .slot-row:active { background: var(--surface-2); }
-.slot-day { font-weight: 650; min-width: 56px; }
+.slot-day { font-weight: 650; min-width: 96px; white-space: nowrap; }
 .slot-meal { color: #ffb8de; min-width: 42px; }
 .slot-cur {
   margin-left: auto;
