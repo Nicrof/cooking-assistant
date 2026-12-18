@@ -2945,7 +2945,8 @@ function shopRowHtml(i) {
     '<span class="shop-qty">' + esc(i.qty || (i.manualOnly ? 'вручную' : '')) + '</span>' +
     '</button>' +
     (canDel
-      ? '<button class="shop-del" data-action="removeShopItem" data-name="' + esc(i.name) + '" aria-label="Удалить из списка покупок" title="Удалить">×</button>'
+      ? '<button class="shop-del" data-action="removeShopItem" data-name="' + esc(i.name) + '" aria-label="Удалить из списка покупок" title="Удалить">' +
+        '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>'
       : '') +
     '</div>';
 }
