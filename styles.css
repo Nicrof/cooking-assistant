@@ -968,7 +968,7 @@ html.pwa .app {
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  padding: 8px 4px 8px;
+  padding: 8px 2px 8px;
   border: 0;
   border-radius: 18px;
   background: none;
@@ -999,6 +999,8 @@ html.pwa .app {
 }
 .tab.active .tab-label { color: var(--text); }
 .tab-label { letter-spacing: -.1px; line-height: 1.1; transition: color .18s; }
+.tab[data-tab="mine"] { font-size: 9.5px; }
+.tab[data-tab="mine"] .tab-label { letter-spacing: -.3px; }
 
 /* ---------- тост ---------- */
 
@@ -1940,6 +1942,50 @@ select.field {
   border-color: rgba(var(--bad-rgb), .3);
   color: var(--bad);
 }
+
+/* ---------- мои рецепты ---------- */
+
+.recipe-add-btn { margin: 2px 0 16px; }
+.recipe-add-btn svg { width: 18px; height: 18px; }
+.recipe-search { margin: 2px 0 14px; }
+.recipe-list .empty.small { padding-top: 26px; }
+.recipe-form-body .ai-error[hidden] { display: none; }
+.recipe-form-body .field-label { margin-top: 16px; }
+.opt-label { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted-2); }
+.rec-cat-chips { margin: 0 0 10px; }
+.rec-cat-custom { margin-top: 2px; }
+.recipe-add-ing { margin: 2px 0 4px; }
+.recipe-add-ing svg { width: 16px; height: 16px; }
+.ing-row { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+.ing-row .field { height: 44px; }
+.ing-row .ing-n { flex: 1.5 1 0; min-width: 0; }
+.ing-row .ing-q { flex: 1 1 0; min-width: 0; }
+.ing-del {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 44px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform .12s, color .14s, border-color .14s;
+}
+.ing-del svg { display: block; pointer-events: none; }
+.ing-del:active { transform: scale(.94); color: var(--bad); border-color: rgba(var(--bad-rgb), .35); }
+.recipe-form-body textarea.field {
+  height: auto;
+  min-height: 116px;
+  padding: 12px 14px;
+  line-height: 1.5;
+  resize: vertical;
+  font-family: inherit;
+}
+.recipe-del-link { display: inline-block; margin-top: 6px; color: var(--bad); font-size: 12.5px; }
 
 @media (max-width: 380px) {
   .topbar { gap: 8px; padding-left: 14px; padding-right: 14px; }

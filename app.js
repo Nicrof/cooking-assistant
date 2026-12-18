@@ -152,7 +152,8 @@ const DEFAULTS = {
   shopBought: [],
   onlyQuick: false,
   tab: 'products',
-  aiRecipes: []
+  aiRecipes: [],
+  myRecipes: []
 };
 
 function freshState() {
@@ -175,6 +176,70 @@ function normalizePlan(p) {
 function okAIRecord(r) {
   return !!(r && typeof r.id === 'string' && typeof r.title === 'string' &&
     Array.isArray(r.ing) && r.ing.length && Array.isArray(r.steps) && r.steps.length);
+}
+
+/* ---------- мои рецепты (созданные пользователем) ---------- */
+
+function myRecipeEmoji(cat) {
+  const map = {
+    'Суп': '🍲', 'Основное': '🍽️', 'Салат': '🥗', 'Завтрак': '🍳',
+    'Выпечка': '🥧', 'Закуска': '🥪', 'Десерт': '🍰', 'Напиток': '🥤', 'Напитки': '🥤'
+  };
+  return map[cat] || '📖';
+}
+
+function cleanMyRecipes(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  const seen = {};
+  v.forEach(function (x) {
+    if (!x || typeof x.id !== 'string' || !x.id.trim()) return;
+    if (typeof x.title !== 'string' || !x.title.trim()) return;
+    if (typeof x.cat !== 'string' || !x.cat.trim()) return;
+    if (!Array.isArray(x.ing)) return;
+    const id = x.id.trim().slice(0, 70);
+    if (seen[id]) return;
+    const ing = [];
+    x.ing.forEach(function (i) {
+      if (!i || typeof i.n !== 'string' || !i.n.trim()) return;
+      ing.push({
+        n: i.n.trim().slice(0, 60),
+        q: typeof i.q === 'string' ? i.q.trim().slice(0, 40) : ''
+      });
+    });
+    if (!ing.length) return;
+    const steps = Array.isArray(x.steps) ? x.steps.filter(function (s) {
+      return typeof s === 'string' && s.trim();
+    }).map(function (s) { return s.trim().slice(0, 600); }) : [];
+    const cat = x.cat.trim().slice(0, 30);
+    const time = Number(x.time) > 0 ? Math.min(600, Math.round(Number(x.time))) : 0;
+    seen[id] = 1;
+    out.push({
+      id: id,
+      title: x.title.trim().slice(0, 80),
+      emoji: (typeof x.emoji === 'string' && x.emoji.trim()) ? x.emoji.trim().slice(0, 8) : myRecipeEmoji(cat),
+      cat: cat,
+      time: time,
+      servings: 0,
+      kcal: 0,
+      meals: ['завтрак', 'обед', 'ужин'],
+      ing: ing,
+      steps: steps,
+      mine: true,
+      createdAt: Number(x.createdAt) || 0
+    });
+  });
+  return out.slice(0, 200);
+}
+
+/* Мета-строка блюда: время/порции/калории показываем только если они есть */
+function recipeMeta(r) {
+  const parts = [];
+  if (r.time) parts.push(r.time + ' мин');
+  if (r.servings) parts.push(r.servings + ' ' + plural(r.servings, 'порция', 'порции', 'порций'));
+  if (r.kcal) parts.push(r.kcal + ' ккал');
+  if (!parts.length) parts.push(catLabel(r.cat));
+  return parts.join(' · ');
 }
 
 /* Купленные продукты, которые остаются в списке покупок зачёркнутыми до ручного удаления */
@@ -226,6 +291,7 @@ function sanitizeState(s) {
   }
   if (!Array.isArray(out.aiRecipes)) out.aiRecipes = [];
   out.aiRecipes = out.aiRecipes.filter(okAIRecord);
+  out.myRecipes = cleanMyRecipes(out.myRecipes);
   out.onlyQuick = !!out.onlyQuick;
   return out;
 }
@@ -247,11 +313,11 @@ const SPACE_KEY = 'recipeApp.space.v1';
 const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
-const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'shopExtra', 'shopBought'];
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'shopExtra', 'shopBought'];
 /* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
 const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
 const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
-const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'favorites', 'shopExtra', 'shopBought'];
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'favorites', 'shopExtra', 'shopBought'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -269,6 +335,7 @@ let openId = null;
 let openTarget = null;
 let picker = null;
 let modalSeq = 0;
+let myRecipeSearch = '';
 let aiAbort = null;
 let pendingAIGenerate = false;
 let accountMode = 'login';
@@ -399,6 +466,7 @@ function isExcluded(name) {
 
 function byId(id) {
   return RECIPES.find(function (r) { return r.id === id; }) ||
+    state.myRecipes.find(function (r) { return r.id === id; }) ||
     state.aiRecipes.find(function (r) { return r.id === id; }) || null;
 }
 
@@ -430,10 +498,39 @@ function isMeat(r) {
 }
 
 function pool() {
-  return RECIPES.filter(function (r) {
+  return RECIPES.concat(state.myRecipes || []).filter(function (r) {
     if (state.dislikes.indexOf(r.id) !== -1) return false;
     return !r.ing.some(function (i) { return isExcluded(i.n); });
   });
+}
+
+/* Категории, которые пользователь придумал сам (не из стандартного списка) */
+const MY_STD_CATS = ['Основное', 'Суп', 'Салат', 'Завтрак', 'Выпечка', 'Закуска'];
+function customRecipeCats() {
+  const seen = {};
+  const out = [];
+  (state.myRecipes || []).forEach(function (r) {
+    const c = r.cat;
+    if (!c || MY_STD_CATS.indexOf(c) !== -1 || seen[c]) return;
+    seen[c] = 1;
+    out.push(c);
+  });
+  return out.sort(function (a, b) { return a.localeCompare(b, 'ru'); });
+}
+
+/* Уникальные ингредиенты из моих рецептов (для быстрого добавления в «Продукты») */
+function myRecipeIngredients() {
+  const seen = {};
+  const out = [];
+  (state.myRecipes || []).forEach(function (r) {
+    (r.ing || []).forEach(function (i) {
+      const c = canon(i.n);
+      if (!c || seen[c] || isStaple(i.n)) return;
+      seen[c] = 1;
+      out.push(i.n);
+    });
+  });
+  return out;
 }
 
 function readyDishCount() {
@@ -501,7 +598,7 @@ function potentialDays() {
 function pickerDishes(mealKey) {
   const mealName = mealNameOf(mealKey);
   let list = pool().filter(function (r) { return mealsOf(r).indexOf(mealName) !== -1; });
-  if (state.onlyQuick) list = list.filter(function (r) { return r.time <= 30; });
+  if (state.onlyQuick) list = list.filter(function (r) { return r.time > 0 && r.time <= 30; });
 
   const scored = list.map(function (r) { return Object.assign({ r: r }, info(r)); });
 
@@ -683,6 +780,7 @@ function buildAIPrompt(mealKey, lastProblem) {
   const avoid = [];
   filledIds().forEach(function (id) { const r = byId(id); if (r) avoid.push(r.title); });
   state.aiRecipes.forEach(function (r) { avoid.push(r.title); });
+  (state.myRecipes || []).forEach(function (r) { avoid.push(r.title); });
   state.dislikes.forEach(function (id) { const r = byId(id); if (r) avoid.push(r.title); });
   const payload = {
     task: 'Придумай одно новое домашнее блюдо с мясом на ' + mealName + ' и верни его строго в формате JSON из системной инструкции.',
@@ -886,7 +984,7 @@ function checkAIDish(r) {
   if (r.ing.some(function (i) { return isExcluded(i.n); })) return 'использован исключённый продукт';
   if (state.onlyQuick && r.time > 30) return 'блюдо готовится дольше 30 минут';
   const t = norm(r.title);
-  const ids = filledIds().concat(state.aiRecipes.map(function (x) { return x.id; }));
+  const ids = filledIds().concat(state.aiRecipes.map(function (x) { return x.id; }), state.myRecipes.map(function (x) { return x.id; }));
   const clash = ids.some(function (id) {
     const x = byId(id);
     return x && norm(x.title) === t;
@@ -1292,6 +1390,7 @@ function applyRemoteKey(k, v, st) {
   st = st || state;
   if (k === 'plan') st.plan = normalizePlan(v);
   else if (k === 'aiRecipes') st.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
+  else if (k === 'myRecipes') st.myRecipes = cleanMyRecipes(v);
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') st[k] = Array.isArray(v) ? v.slice() : [];
   else if (k === 'shopBought') st.shopBought = cleanShopBought(v);
   else if (k === 'checked') st.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
@@ -1508,6 +1607,7 @@ function markUserDirty() {
 function applyPersonalKey(k, v) {
   if (k === 'plan') myState.plan = normalizePlan(v);
   else if (k === 'aiRecipes') myState.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
+  else if (k === 'myRecipes') myState.myRecipes = cleanMyRecipes(v);
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'favorites' || k === 'shopExtra') {
     myState[k] = Array.isArray(v) ? v.slice() : [];
   } else if (k === 'shopBought') {
@@ -2815,6 +2915,12 @@ function restore(id) {
   toast('Блюдо вернулось в подбор');
 }
 
+function toggleBad(id) {
+  if (!byId(id)) return;
+  if (state.dislikes.indexOf(id) !== -1) restore(id);
+  else markBad(id);
+}
+
 function assignSlot(day, meal, id) {
   if (!id || !byId(id)) return;
   const ids = slotIds(day, meal);
@@ -2905,6 +3011,7 @@ const UI_ICONS = {
   fav: '<path d="M12 20.1S4.2 15.6 4.2 9.9A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 7.8 3.2c0 5.7-7.8 10.2-7.8 10.2Z"/>',
   favFill: '<path d="M12 20.1S4.2 15.6 4.2 9.9A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 7.8 3.2c0 5.7-7.8 10.2-7.8 10.2Z" fill="currentColor"/>',
   bad: '<path d="M7.5 13.5V4.8h8.2a1.8 1.8 0 0 1 1.8 1.5l.9 4.2a1.8 1.8 0 0 1-1.8 2.2h-3.2l.6 3.1a2.1 2.1 0 0 1-4.1 1l-1.4-3.3H7.5Z"/><path d="M7.5 4.8H4.8v8.7h2.7"/>',
+  book: '<path d="M4 5.5c2.7-.9 5.4-.9 8 0 2.6-.9 5.3-.9 8 0v12.7c-2.7-.9-5.4-.9-8 0-2.6-.9-5.3-.9-8 0V5.5Z"/><path d="M12 5.5v12.7"/>',
   user: '<circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 20c.5-3.4 3-5.4 6.6-5.4s6.1 2 6.6 5.4"/>',
   users: '<circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.2 19.4c.5-3.1 2.7-4.9 6-4.9s5.5 1.8 6 4.9"/><path d="M15.2 5.8a3 3 0 0 1 0 5.6M17.4 14.7c1.9.4 3.1 1.9 3.4 4.2"/>',
   sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 2.8v2.1M12 19.1v2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M2.8 12h2.1M19.1 12h2.1M5.5 18.5 7 17M17 7l1.5-1.5"/>',
@@ -2927,7 +3034,7 @@ const TABS = [
   { id: 'plan', icon: 'plan', label: 'Меню' },
   { id: 'shop', icon: 'shop', label: 'Покупки' },
   { id: 'fav', icon: 'fav', label: 'Избранное' },
-  { id: 'bad', icon: 'bad', label: 'Не нравится' }
+  { id: 'mine', icon: 'book', label: 'Мои рецепты' }
 ];
 
 function emptyState(emoji, title, text, tab, label) {
@@ -2942,7 +3049,7 @@ function emptyState(emoji, title, text, tab, label) {
 function dishCard(r, opts) {
   opts = opts || {};
   const tags = [];
-  if (r.time <= 30) tags.push('быстро');
+  if (r.time > 0 && r.time <= 30) tags.push('быстро');
   tags.push(catTag(r.cat));
   if (r.asian) tags.push('азия');
   if (kindOf(r) === 'рыба') tags.push('рыба');
@@ -2956,7 +3063,7 @@ function dishCard(r, opts) {
     '<div class="dish-emoji">' + r.emoji + '</div>' +
     '<div class="dish-body">' +
       '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
-      '<div class="dish-meta">' + r.time + ' мин · ' + r.servings + ' ' + plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div>' +
+      '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div>' +
       '<div class="dish-tags">' + tags.map(function (t) { return '<span class="tag">' + t + '</span>'; }).join('') + '</div>' +
     '</div>' +
     '<div class="chev">›</div>' +
@@ -2973,7 +3080,7 @@ function pickCard(r, opts) {
     '<div class="dish-emoji">' + r.emoji + '</div>' +
     '<div class="dish-body">' +
       '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
-      '<div class="dish-meta">' + r.time + ' мин · ' + r.servings + ' ' + plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div>' +
+      '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div>' +
       sub +
     '</div>' +
     '<div class="chev">›</div>' +
@@ -3001,6 +3108,7 @@ function viewProducts() {
   const total = state.products.length;
   const ready = readyDishCount();
   const quick = SUGGEST_PRODUCTS.filter(function (n) { return !hasProduct(n) && !isExcluded(n); }).slice(0, 10);
+  const myIng = myRecipeIngredients().filter(function (n) { return !hasProduct(n) && !isExcluded(n); });
 
   const groups = {};
   state.products.forEach(function (p) {
@@ -3015,13 +3123,27 @@ function viewProducts() {
   html += '<form class="add-row" id="addForm" autocomplete="off">' +
     '<input id="prodInput" list="prodList" placeholder="Например, курица" />' +
     '<button class="add-btn" type="submit" aria-label="Добавить">' + plusIcon('add-plus-ico') + '</button></form>';
-  html += '<datalist id="prodList">' + Object.keys(ING_CAT)
-    .filter(function (n) { return !isStaple(n); })
+  const ingOptions = [];
+  const ingSeen = {};
+  Object.keys(ING_CAT).concat(myRecipeIngredients()).forEach(function (n) {
+    const c = canon(n);
+    if (!c || ingSeen[c] || isStaple(n)) return;
+    ingSeen[c] = 1;
+    ingOptions.push(n);
+  });
+  html += '<datalist id="prodList">' + ingOptions
     .map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>';
 
   if (quick.length) {
     html += '<div class="section"><div class="section-head"><span>Быстро добавить</span></div><div class="chips">' +
       quick.map(function (n) {
+        return '<button class="chip add" data-action="addProduct" data-name="' + esc(n) + '">+ ' + esc(n) + '</button>';
+      }).join('') + '</div></div>';
+  }
+
+  if (myIng.length) {
+    html += '<div class="section"><div class="section-head"><span>Из моих рецептов</span><span class="count">' + myIng.length + '</span></div><div class="chips">' +
+      myIng.slice(0, 30).map(function (n) {
         return '<button class="chip add" data-action="addProduct" data-name="' + esc(n) + '">+ ' + esc(n) + '</button>';
       }).join('') + '</div></div>';
   }
@@ -3215,18 +3337,293 @@ function viewFav() {
     }).join('') + '</div>';
 }
 
-function viewBad() {
-  if (!state.dislikes.length) {
-    return emptyState('👎', 'Здесь пусто', 'Блюда, которые вы отметили «Не нравится», попадут сюда — и больше не будут предлагаться.', 'plan', 'К меню');
+/* ---------- «Мои рецепты» ---------- */
+
+function recipeCrossIcon() {
+  return '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+}
+
+function myRecipeMatches(r, q) {
+  if (!q) return true;
+  const nq = norm(q);
+  if (norm(r.title).indexOf(nq) !== -1) return true;
+  if (norm(r.cat).indexOf(nq) !== -1 || norm(catTag(r.cat)).indexOf(nq) !== -1 || norm(catLabel(r.cat)).indexOf(nq) !== -1) return true;
+  return (r.ing || []).some(function (i) { return norm(i.n).indexOf(nq) !== -1; });
+}
+
+function myRecipesListHtml() {
+  const all = state.myRecipes || [];
+  const q = myRecipeSearch.trim();
+  const list = all.filter(function (r) { return myRecipeMatches(r, q); });
+  if (!list.length) {
+    return '<div class="empty small"><div class="empty-emoji">🔍</div>' +
+      '<div class="empty-title">Ничего не найдено</div>' +
+      '<div class="empty-text">Попробуйте изменить запрос — поиск идёт по названию, категории и ингредиентам.</div></div>';
   }
-  return '<section class="hero small"><h1>Не нравится</h1>' +
-    '<p>Эти блюда больше не появятся в списке выбора. Можно вернуть любое обратно.</p></section>' +
-    '<div class="list">' + state.dislikes.map(function (id) {
-      const r = byId(id);
-      if (!r) return '';
-      return '<div class="bad-item">' + dishCard(r, {}) +
-        '<button class="btn btn-sm btn-block" data-action="restore" data-id="' + r.id + '">Вернуть в подбор</button></div>';
-    }).join('') + '</div>';
+  return '<div class="list">' + list.map(function (r) { return dishCard(r, {}); }).join('') + '</div>';
+}
+
+function viewMyRecipes() {
+  const all = state.myRecipes || [];
+  let html = '<section class="hero small"><h1>Мои рецепты</h1>' +
+    '<p>Ваши собственные рецепты: они сохраняются в приложении, учитываются при подборе блюд (в том числе на завтрак), а недостающие ингредиенты попадают в покупки.</p></section>';
+
+  html += '<button class="btn btn-primary btn-block recipe-add-btn" data-action="openRecipeForm">' + plusIcon('add-plus-ico') + ' Добавить рецепт</button>';
+
+  if (!all.length) {
+    html += '<div class="empty small"><div class="empty-emoji">📖</div>' +
+      '<div class="empty-title">Пока нет своих рецептов</div>' +
+      '<div class="empty-text">Нажмите «Добавить рецепт»: укажите название, категорию, ингредиенты и способ приготовления. Рецепт появится в подборе блюд, а его ингредиенты можно будет добавить в «Продукты».</div></div>';
+    return html;
+  }
+
+  const shown = all.filter(function (r) { return myRecipeMatches(r, myRecipeSearch); }).length;
+  html += '<div class="recipe-search"><input id="mySearch" class="field" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск по названию или ингредиенту" value="' + esc(myRecipeSearch) + '" aria-label="Поиск по моим рецептам" /></div>';
+  html += '<div class="section-head"><span>Сохранённые рецепты</span><span class="count" id="myCount">' + shown + '</span></div>';
+  html += '<div id="myRecipesList" class="recipe-list">' + myRecipesListHtml() + '</div>';
+  return html;
+}
+
+function renderMyRecipesList() {
+  const box = $('#myRecipesList');
+  if (!box) return;
+  box.innerHTML = myRecipesListHtml();
+  const cnt = $('#myCount');
+  if (cnt) {
+    const q = myRecipeSearch.trim();
+    cnt.textContent = String((state.myRecipes || []).filter(function (r) { return myRecipeMatches(r, q); }).length);
+  }
+}
+
+function ingRowHtml() {
+  return '<div class="ing-row">' +
+    '<input class="field ing-n" type="text" maxlength="60" autocomplete="off" list="recProdList" placeholder="Ингредиент" />' +
+    '<input class="field ing-q" type="text" maxlength="30" autocomplete="off" placeholder="Кол-во" />' +
+    '<button type="button" class="ing-del" data-action="removeIngRow" aria-label="Убрать ингредиент" title="Убрать">' + recipeCrossIcon() + '</button>' +
+    '</div>';
+}
+
+function openRecipeForm() {
+  const catChips = [
+    { id: 'Основное', label: 'Второе' },
+    { id: 'Суп', label: 'Суп' },
+    { id: 'Салат', label: 'Салат' },
+    { id: 'Завтрак', label: 'Завтрак' },
+    { id: 'Выпечка', label: 'Выпечка' },
+    { id: 'Закуска', label: 'Закуска' }
+  ];
+  customRecipeCats().forEach(function (c) { catChips.push({ id: c, label: c }); });
+  const chipsHtml = catChips.map(function (c) {
+    return '<button type="button" class="chip cat-chip rec-cat-chip" data-action="recCat" data-cat="' + esc(c.id) + '">' + esc(c.label) + '</button>';
+  }).join('') + '<button type="button" class="chip cat-chip rec-cat-chip" data-action="recCat" data-cat="__custom">+ Своя категория</button>';
+
+  const ingOptions = [];
+  const ingSeen = {};
+  Object.keys(ING_CAT).concat(myRecipeIngredients()).forEach(function (n) {
+    const c = canon(n);
+    if (!c || ingSeen[c] || isStaple(n)) return;
+    ingSeen[c] = 1;
+    ingOptions.push(n);
+  });
+
+  const html = '<div class="backdrop" data-action="close"></div>' +
+    '<form class="sheet recipe-form" id="recipeFormSheet" autocomplete="off" novalidate>' +
+      '<div class="sheet-grab"></div>' +
+      '<div class="sheet-head"><div class="sheet-emoji">📝</div>' +
+      '<div class="sheet-title"><h2>Новый рецепт</h2><div class="dish-meta">появится в «Моих рецептах» и в подборе блюд</div></div>' +
+      '<button type="button" class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+      '<div class="sheet-body recipe-form-body">' +
+        '<div class="ai-error" id="recError" hidden></div>' +
+        '<label class="field-label" for="recTitle">Название рецепта</label>' +
+        '<input class="field" id="recTitle" type="text" maxlength="80" autocomplete="off" placeholder="Например, Бабушкин борщ" />' +
+
+        '<label class="field-label">Категория</label>' +
+        '<input type="hidden" id="recCatValue" value="" />' +
+        '<div class="chips rec-cat-chips" id="recCatChips">' + chipsHtml + '</div>' +
+        '<input class="field rec-cat-custom" id="recCatCustom" type="text" maxlength="30" autocomplete="off" placeholder="Название своей категории" hidden />' +
+
+        '<label class="field-label" for="recTime">Время приготовления, мин <span class="opt-label">— по желанию</span></label>' +
+        '<input class="field" id="recTime" type="number" inputmode="numeric" min="1" max="600" step="1" autocomplete="off" placeholder="Например, 30" />' +
+
+        '<label class="field-label">Ингредиенты</label>' +
+        '<div id="recIngRows">' + ingRowHtml() + ingRowHtml() + ingRowHtml() + '</div>' +
+        '<button type="button" class="btn btn-sm recipe-add-ing" data-action="addIngRow">' + plusIcon('add-plus-ico') + ' Добавить ингредиент</button>' +
+        '<datalist id="recProdList">' + ingOptions.map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>' +
+        '<p class="ai-hint">Пишите продукты так, как они называются у вас на кухне («картофель», «курица», «сыр»): тогда они появятся в «Продуктах», а рецепт будет предлагаться, когда всё есть.</p>' +
+
+        '<label class="field-label" for="recSteps">Способ приготовления</label>' +
+        '<textarea class="field" id="recSteps" rows="5" maxlength="4000" placeholder="Опишите шаги — каждый с новой строки"></textarea>' +
+      '</div>' +
+      '<div class="sheet-foot">' +
+        '<button type="button" class="btn grow" data-action="close">Отмена</button>' +
+        '<button type="submit" class="btn btn-primary grow">Сохранить рецепт</button>' +
+      '</div>' +
+    '</form>';
+  showModal(html);
+}
+
+function selectRecipeCat(el) {
+  const val = el && el.dataset ? (el.dataset.cat || '') : '';
+  const hidden = $('#recCatValue');
+  if (hidden) hidden.value = val;
+  document.querySelectorAll('#recCatChips .rec-cat-chip').forEach(function (c) {
+    c.classList.toggle('on', c === el);
+  });
+  const custom = $('#recCatCustom');
+  if (custom) {
+    if (val === '__custom') {
+      custom.hidden = false;
+      custom.focus();
+    } else {
+      custom.hidden = true;
+      custom.value = '';
+    }
+  }
+}
+
+function addIngRow() {
+  const box = $('#recIngRows');
+  if (!box) return;
+  if (box.querySelectorAll('.ing-row').length >= 30) {
+    toast('Максимум 30 ингредиентов');
+    return;
+  }
+  box.insertAdjacentHTML('beforeend', ingRowHtml());
+  const rows = box.querySelectorAll('.ing-row');
+  const inp = rows.length ? rows[rows.length - 1].querySelector('.ing-n') : null;
+  if (inp) inp.focus();
+}
+
+function removeIngRow(el) {
+  const row = el && el.closest ? el.closest('.ing-row') : null;
+  if (!row) return;
+  const box = $('#recIngRows');
+  if (box && box.querySelectorAll('.ing-row').length <= 1) {
+    row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    return;
+  }
+  row.remove();
+}
+
+function setRecipeError(msg) {
+  const box = $('#recError');
+  if (!box) return;
+  if (!msg) { box.hidden = true; box.textContent = ''; return; }
+  box.hidden = false;
+  box.textContent = msg;
+  try { box.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+}
+
+function saveMyRecipeForm() {
+  const titleEl = $('#recTitle');
+  const title = titleEl ? titleEl.value.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
+  const rawCat = ($('#recCatValue') ? $('#recCatValue').value : '').trim();
+  const customEl = $('#recCatCustom');
+  const cat = (rawCat === '__custom' ? (customEl ? customEl.value.trim().replace(/\s+/g, ' ').slice(0, 30) : '') : rawCat).trim();
+  const timeEl = $('#recTime');
+  const timeRaw = timeEl ? timeEl.value.trim() : '';
+  const timeNum = timeRaw ? Number(timeRaw.replace(',', '.')) : 0;
+
+  if (!title) {
+    setRecipeError('Введите название рецепта.');
+    if (titleEl) titleEl.focus();
+    return;
+  }
+  if (!cat) {
+    setRecipeError(rawCat === '__custom' ? 'Введите название своей категории.' : 'Выберите категорию рецепта.');
+    if (rawCat === '__custom' && customEl) customEl.focus();
+    return;
+  }
+  if (timeRaw && (!isFinite(timeNum) || timeNum < 1 || timeNum > 600)) {
+    setRecipeError('Время приготовления — число минут от 1 до 600 (или оставьте поле пустым).');
+    if (timeEl) timeEl.focus();
+    return;
+  }
+
+  const ing = [];
+  const seen = {};
+  document.querySelectorAll('#recIngRows .ing-row').forEach(function (row) {
+    const nEl = row.querySelector('.ing-n');
+    const qEl = row.querySelector('.ing-q');
+    const n = nEl ? nEl.value.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+    const q = qEl ? qEl.value.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+    if (!n) return;
+    const c = canon(n);
+    if (seen[c]) return;
+    seen[c] = 1;
+    ing.push({ n: n, q: q });
+  });
+  if (!ing.length) {
+    setRecipeError('Добавьте хотя бы один ингредиент.');
+    const first = document.querySelector('#recIngRows .ing-n');
+    if (first) first.focus();
+    return;
+  }
+
+  const stepsEl = $('#recSteps');
+  const steps = (stepsEl ? stepsEl.value : '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 60);
+  if (!steps.length) {
+    setRecipeError('Опишите способ приготовления — хотя бы один шаг.');
+    if (stepsEl) stepsEl.focus();
+    return;
+  }
+
+  if ((state.myRecipes || []).some(function (r) { return norm(r.title) === norm(title); })) {
+    setRecipeError('Рецепт с таким названием уже есть в «Моих рецептах».');
+    if (titleEl) titleEl.focus();
+    return;
+  }
+
+  const recipe = {
+    id: 'my-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+    title: title,
+    emoji: myRecipeEmoji(cat),
+    cat: cat,
+    time: timeRaw ? Math.round(timeNum) : 0,
+    servings: 0,
+    kcal: 0,
+    meals: ['завтрак', 'обед', 'ужин'],
+    ing: ing,
+    steps: steps,
+    mine: true,
+    createdAt: Date.now()
+  };
+  if (!Array.isArray(state.myRecipes)) state.myRecipes = [];
+  state.myRecipes.unshift(recipe);
+  if (state.myRecipes.length > 200) state.myRecipes.length = 200;
+  closeModal();
+  activeTab = 'mine';
+  state.tab = 'mine';
+  save();
+  render();
+  toast('Рецепт сохранён');
+}
+
+function openRemoveRecipeConfirm(id) {
+  const r = byId(id);
+  if (!r || !r.mine) return;
+  const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">🗑️</div>' +
+    '<div class="sheet-title"><h2>Удалить рецепт?</h2><div class="dish-meta">' + esc(r.title) + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
+    '<div class="sheet-body"><p class="ai-lead">Рецепт исчезнет из «Моих рецептов» и из подбора блюд. Если он стоит в меню, блюдо уберётся из меню.</p></div>' +
+    '<div class="sheet-foot">' +
+      '<button class="btn grow" data-action="close">Оставить</button>' +
+      '<button class="btn btn-danger grow" data-action="removeMyRecipe" data-id="' + esc(id) + '">Удалить</button>' +
+    '</div></div>';
+  showModal(html);
+}
+
+function removeMyRecipe(id) {
+  const before = (state.myRecipes || []).length;
+  state.myRecipes = (state.myRecipes || []).filter(function (r) { return r.id !== id; });
+  if (state.myRecipes.length === before) { closeModal(); return; }
+  cleanPlan();
+  closeModal();
+  save();
+  render();
+  toast('Рецепт удалён');
 }
 
 /* ---------- модальное окно ---------- */
@@ -3355,7 +3752,7 @@ function openDish(id, target) {
   }).join('');
 
   let foot = '<button class="btn icon-btn' + (fav ? ' active' : '') + '" data-action="fav" data-id="' + id + '" aria-label="В избранное">' + uiIcon(fav ? 'favFill' : 'fav', 'btn-ico') + '</button>' +
-    '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + ' Не нравится</button>';
+    '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + (bad ? ' Вернуть в подбор' : ' Не нравится') + '</button>';
 
   if (openTarget) {
     if (inTarget) {
@@ -3363,8 +3760,6 @@ function openDish(id, target) {
     } else {
       foot += '<button class="btn btn-primary grow" data-action="addToSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">Добавить</button>';
     }
-  } else if (bad) {
-    foot += '<button class="btn btn-primary grow" data-action="restore" data-id="' + id + '">Вернуть в подбор</button>';
   } else if (slot) {
     foot += '<button class="btn grow" data-action="removeFromPlan" data-id="' + id + '">Убрать из меню</button>';
   } else {
@@ -3388,8 +3783,7 @@ function openDish(id, target) {
     '<div class="sheet-grab"></div>' +
     '<div class="sheet-head"><div class="sheet-emoji">' + r.emoji + '</div>' +
     '<div class="sheet-title"><h2>' + esc(r.title) + '</h2>' +
-    '<div class="dish-meta">' + r.time + ' мин · ' + r.servings + ' ' +
-    plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div></div>' +
+    '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div></div>' +
     '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
     '<div class="sheet-body">' +
     '<div class="pills"><span class="tag">' + esc(catTag(r.cat)) + '</span>' +
@@ -3401,7 +3795,9 @@ function openDish(id, target) {
       : '<span class="tag ok">всё есть</span>') + '</div>' +
     targetNote +
     '<h4>Ингредиенты</h4><ul class="ing-list">' + ingHtml + '</ul>' +
-    '<h4>Как готовить</h4><ol class="step-list">' + stepsHtml + '</ol></div>' +
+    '<h4>Как готовить</h4><ol class="step-list">' + stepsHtml + '</ol>' +
+    (r.mine ? '<button type="button" class="account-link recipe-del-link" data-action="removeMyRecipeAsk" data-id="' + esc(id) + '">Удалить рецепт</button>' : '') +
+    '</div>' +
     '<div class="sheet-foot">' + foot + '</div>' +
   '</div>';
 
@@ -3621,13 +4017,17 @@ function render() {
     return;
   }
   const screen = $('#screen');
+  if (TABS.every(function (t) { return t.id !== activeTab; })) {
+    activeTab = space === 'family' ? 'plan' : 'products';
+  }
   let html = '';
 
   if (activeTab === 'products') html = viewProducts();
   else if (activeTab === 'plan') html = viewPlan();
   else if (activeTab === 'shop') html = viewShop();
   else if (activeTab === 'fav') html = viewFav();
-  else html = viewBad();
+  else if (activeTab === 'mine') html = viewMyRecipes();
+  else html = viewProducts();
 
   screen.innerHTML = html;
   if (lastTab !== activeTab) { screen.scrollTop = 0; lastTab = activeTab; }
@@ -3672,9 +4072,21 @@ document.addEventListener('click', function (e) {
   } else if (a === 'fav') {
     toggleFav(el.dataset.id);
   } else if (a === 'bad') {
-    markBad(el.dataset.id);
+    toggleBad(el.dataset.id);
   } else if (a === 'restore') {
     restore(el.dataset.id);
+  } else if (a === 'openRecipeForm') {
+    openRecipeForm();
+  } else if (a === 'recCat') {
+    selectRecipeCat(el);
+  } else if (a === 'addIngRow') {
+    addIngRow();
+  } else if (a === 'removeIngRow') {
+    removeIngRow(el);
+  } else if (a === 'removeMyRecipeAsk') {
+    openRemoveRecipeConfirm(el.dataset.id);
+  } else if (a === 'removeMyRecipe') {
+    removeMyRecipe(el.dataset.id);
   } else if (a === 'addToSlot') {
     assignSlot(Number(el.dataset.day), el.dataset.meal, openId);
   } else if (a === 'removeSlot') {
@@ -3768,6 +4180,9 @@ document.addEventListener('input', function (e) {
     const v = t.value.replace(/\D/g, '').slice(0, 6);
     if (t.value !== v) t.value = v;
     accountDraft.code = v;
+  } else if (t.id === 'mySearch') {
+    myRecipeSearch = t.value;
+    renderMyRecipesList();
   }
 });
 
@@ -3809,6 +4224,8 @@ document.addEventListener('submit', function (e) {
   } else if (e.target.id === 'shopForm') {
     const input = $('#shopInput');
     addShopExtra(input.value);
+  } else if (e.target.id === 'recipeFormSheet') {
+    saveMyRecipeForm();
   }
 });
 
