@@ -337,6 +337,7 @@ let syncInterval = null;
 let syncError = '';
 let familyBusy = false;
 let familyError = '';
+let famClaimError = '';
 let sheetSig = '';
 let pendingInvite = readInviteFromURL();
 let famDraft = { name: '', member: '', code: pendingInvite || '', member2: '' };
@@ -1082,6 +1083,8 @@ function loadFamily() {
       ? f.dirty.filter(function (k) { return SYNC_KEYS.indexOf(k) !== -1; })
       : [];
     f.members = Array.isArray(f.members) ? f.members : [];
+    f.account = !!f.account; /* true — семья привязана к личному аккаунту, false — к анонимной сессии устройства */
+    f.me = typeof f.me === 'string' ? f.me : '';
     return f;
   } catch (e) {
     return null;
@@ -1090,10 +1093,16 @@ function loadFamily() {
 
 function persistFamily() {
   try {
-    if (!fam) return;
+    if (!fam || !fam.info) return;
     if (space === 'family') fam.state = state;
-    if (space === 'family' && fam.info) localStorage.setItem(FAM_KEY, JSON.stringify(fam));
+    localStorage.setItem(FAM_KEY, JSON.stringify(fam));
   } catch (e) {}
+}
+
+/* id пользователя, под которым сейчас идёт работа с семьёй: аккаунт или анонимная сессия */
+function famActorId() {
+  if (isUserLoggedIn() && (!fam || fam.account)) return userSession.user_id || '';
+  return (session && session.user_id) || '';
 }
 
 function markFamilyDirty() {
@@ -1135,28 +1144,44 @@ async function sbAuth(force) {
       e.cloud = true;
       return e;
     };
+    const hadSession = !!(session && session.access_token);
 
     if (session && session.refresh_token) {
+      let netFail = false;
+      let res = null;
       try {
-        const res = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', {
+        res = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', {
           method: 'POST',
           headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
           body: JSON.stringify({ refresh_token: session.refresh_token })
         });
-        if (res.ok) {
-          const d = await res.json();
-          if (d && d.access_token) {
-            session = {
-              access_token: d.access_token,
-              refresh_token: d.refresh_token || session.refresh_token,
-              expires_at: Date.now() + (Number(d.expires_in) || 3600) * 1000,
-              user_id: (d.user && d.user.id) || session.user_id || ''
-            };
-            saveSession(session);
-            return session;
-          }
+      } catch (e) { netFail = true; }
+      if (netFail) {
+        /* нет сети — не создаём нового анонимного пользователя, иначе потеряется членство в семье */
+        throw mkErr('network', 'Нет связи с облаком. Проверьте интернет и попробуйте ещё раз.');
+      }
+      if (res && res.ok) {
+        const d = await res.json();
+        if (d && d.access_token) {
+          session = {
+            access_token: d.access_token,
+            refresh_token: d.refresh_token || session.refresh_token,
+            expires_at: Date.now() + (Number(d.expires_in) || 3600) * 1000,
+            user_id: (d.user && d.user.id) || session.user_id || ''
+          };
+          saveSession(session);
+          return session;
         }
-      } catch (e) { /* попробуем анонимный вход — он покажет понятную ошибку сети */ }
+      }
+      /* возможно, токен уже обновила другая вкладка — возьмём свежую сессию из хранилища */
+      const st2 = loadSession();
+      if (st2 && st2.access_token && st2.expires_at - 60000 > Date.now()) {
+        session = st2;
+        return session;
+      }
+    }
+    if (hadSession && !(session && session.refresh_token)) {
+      throw mkErr('session', 'Сессия семьи устарела. Перезайдите в приложение.');
     }
 
     let res;
@@ -1215,6 +1240,36 @@ async function sbRequest(path, opts, isRetry) {
   return res;
 }
 
+/* Запросы семейного раздела: под личным аккаунтом (если семья привязана к нему),
+   иначе под анонимной сессией устройства */
+async function famAuth(force) {
+  if (isUserLoggedIn() && (!fam || fam.account)) return userAuth(force);
+  return sbAuth(force);
+}
+
+async function famRequest(path, opts, isRetry) {
+  const s = await famAuth(!!isRetry);
+  let res;
+  try {
+    res = await fetch(SB_URL + path, Object.assign({}, opts || {}, {
+      headers: Object.assign(
+        { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' },
+        (opts && opts.headers) || {}
+      )
+    }));
+  } catch (e) {
+    const err = new Error('network');
+    err.userMessage = 'Нет связи с облаком. Проверьте интернет — изменения сохранены на устройстве.';
+    err.cloud = true;
+    throw err;
+  }
+  if (res.status === 401 && !isRetry) {
+    await famAuth(true);
+    return famRequest(path, opts, true);
+  }
+  return res;
+}
+
 async function sbErrFrom(res, fallback) {
   let d = null;
   try { d = await res.json(); } catch (e) {}
@@ -1233,12 +1288,13 @@ async function sbErrFrom(res, fallback) {
   return e;
 }
 
-function applyRemoteKey(k, v) {
-  if (k === 'plan') state.plan = normalizePlan(v);
-  else if (k === 'aiRecipes') state.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
-  else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') state[k] = Array.isArray(v) ? v.slice() : [];
-  else if (k === 'shopBought') state.shopBought = cleanShopBought(v);
-  else if (k === 'checked') state.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+function applyRemoteKey(k, v, st) {
+  st = st || state;
+  if (k === 'plan') st.plan = normalizePlan(v);
+  else if (k === 'aiRecipes') st.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
+  else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') st[k] = Array.isArray(v) ? v.slice() : [];
+  else if (k === 'shopBought') st.shopBought = cleanShopBought(v);
+  else if (k === 'checked') st.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
 }
 
 function scheduleSync(delay) {
@@ -1277,10 +1333,10 @@ async function syncFamily(opt) {
         sigs[k] = JSON.stringify(state[k]);
         return {
           family_id: fid, key: k, value: state[k], updated_at: nowIso,
-          updated_by: (session && session.user_id) || null
+          updated_by: famActorId() || null
         };
       });
-      const res = await sbRequest('/rest/v1/family_state?on_conflict=family_id,key', {
+      const res = await famRequest('/rest/v1/family_state?on_conflict=family_id,key', {
         method: 'POST',
         headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
         body: JSON.stringify(rows)
@@ -1303,7 +1359,7 @@ async function syncFamily(opt) {
     if (space !== 'family' || fam !== myFam) return;
 
     /* 2. Забираем изменения других участников */
-    const res2 = await sbRequest('/rest/v1/family_state?family_id=eq.' + encodeURIComponent(fid) + '&select=key,value,updated_at');
+    const res2 = await famRequest('/rest/v1/family_state?family_id=eq.' + encodeURIComponent(fid) + '&select=key,value,updated_at');
     if (!res2.ok) throw await sbErrFrom(res2, 'Не удалось получить семейные данные.');
     const rows2 = await res2.json();
     if (space !== 'family' || fam !== myFam) return;
@@ -1319,7 +1375,7 @@ async function syncFamily(opt) {
     if (changed) persistFamily();
 
     /* 3. Список участников */
-    const res3 = await sbRequest('/rest/v1/family_members?family_id=eq.' + encodeURIComponent(fid) + '&select=user_id,name,joined_at&order=joined_at.asc');
+    const res3 = await famRequest('/rest/v1/family_members?family_id=eq.' + encodeURIComponent(fid) + '&select=user_id,name,joined_at&order=joined_at.asc');
     if (res3.ok) {
       const list = await res3.json();
       if (space === 'family' && fam === myFam && Array.isArray(list)) {
@@ -1697,6 +1753,7 @@ async function afterUserAuth() {
   } catch (e) {
     userSyncError = (e && e.userMessage) || 'Не удалось загрузить данные аккаунта.';
     persistUserCloud();
+    await reconcileFamilyWithAccount();
     startUserSync();
     return;
   }
@@ -1732,7 +1789,127 @@ async function afterUserAuth() {
     }
     if (userCloud.dirty.length) await syncUser({ manual: true });
   }
+  await reconcileFamilyWithAccount();
   startUserSync();
+}
+
+/* После входа в личный аккаунт:
+   1) если на устройстве была семья, к которой мы присоединились анонимно — переносим членство на аккаунт;
+   2) если семьи на устройстве нет, ищем семью, привязанную к аккаунту (например, на новом устройстве).
+   Так семья переживает выход/вход в аккаунт и появляется на других устройствах. */
+async function reconcileFamilyWithAccount() {
+  if (!isUserLoggedIn() || !userSession || !userSession.user_id) return;
+  try {
+    if (fam && fam.info) {
+      if (fam.account) return;
+      const oldStored = loadSession();
+      const oldSid = (oldStored && oldStored.user_id) || (session && session.user_id) || null;
+      const res = await userRequest('/rest/v1/rpc/claim_family', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_code: fam.info.code,
+          p_old_user: oldSid,
+          p_member_name: fam.me || 'Участник'
+        })
+      });
+      if (!res.ok) {
+        let msg = '';
+        try {
+          const d = await res.json();
+          msg = String((d && (d.message || d.msg || d.hint || d.error)) || '');
+        } catch (e) {}
+        let userMsg = 'Не удалось привязать семью к аккаунту.';
+        if (/could not find the function|claim_family|schema cache/i.test(msg) || res.status === 404) {
+          userMsg = 'Чтобы семья привязалась к аккаунту, выполните SQL-скрипт supabase-family-account.sql в Supabase (SQL Editor → Run).';
+        } else if (/network/i.test(msg)) {
+          userMsg = 'Нет связи с облаком — семья привяжется к аккаунту, когда появится интернет.';
+        }
+        const err = new Error(msg || ('http_' + res.status));
+        err.userMessage = userMsg;
+        throw err;
+      }
+      const info = await res.json();
+      if (info && info.id) {
+        fam.info = { id: info.id, name: info.name || fam.info.name, code: info.code || fam.info.code };
+        fam.me = info.member_name || fam.me || 'Участник';
+      }
+      fam.account = true;
+      famClaimError = '';
+      persistFamily();
+      if (space === 'family') {
+        startFamilySync();
+        syncFamily({ manual: true });
+      } else {
+        renderSpaceBar();
+      }
+      return;
+    }
+
+    /* Семьи на устройстве нет — ищем на сервере по личному аккаунту */
+    const r1 = await userRequest('/rest/v1/family_members?user_id=eq.' + encodeURIComponent(userSession.user_id) + '&select=family_id,name&limit=1');
+    if (!r1.ok) return;
+    const myRows = await r1.json();
+    if (!Array.isArray(myRows) || !myRows.length) return;
+    const fid = myRows[0].family_id;
+    const myName = myRows[0].name || '';
+    if (!fid) return;
+
+    const r2 = await userRequest('/rest/v1/families?id=eq.' + encodeURIComponent(fid) + '&select=id,name,code');
+    if (!r2.ok) return;
+    const famRows = await r2.json();
+    if (!Array.isArray(famRows) || !famRows.length || !famRows[0].code) return;
+    const fInfo = { id: famRows[0].id, name: famRows[0].name || 'Семья', code: famRows[0].code };
+
+    const fstate = freshState();
+    fstate.tab = 'plan';
+    const base = {};
+    const snap = {};
+    const r3 = await userRequest('/rest/v1/family_state?family_id=eq.' + encodeURIComponent(fid) + '&select=key,value,updated_at');
+    if (r3.ok) {
+      const stRows = await r3.json();
+      (Array.isArray(stRows) ? stRows : []).forEach(function (row) {
+        if (SYNC_KEYS.indexOf(row.key) === -1) return;
+        applyRemoteKey(row.key, row.value, fstate);
+        base[row.key] = row.updated_at;
+        snap[row.key] = JSON.stringify(fstate[row.key]);
+      });
+    }
+    const members = [];
+    const r4 = await userRequest('/rest/v1/family_members?family_id=eq.' + encodeURIComponent(fid) + '&select=user_id,name,joined_at&order=joined_at.asc');
+    if (r4.ok) {
+      const mRows = await r4.json();
+      if (Array.isArray(mRows)) mRows.forEach(function (m) { members.push(m); });
+    }
+
+    fam = {
+      info: fInfo,
+      state: fstate,
+      base: base,
+      snap: snap,
+      dirty: [],
+      members: members,
+      me: myName,
+      account: true
+    };
+    famClaimError = '';
+    if (space === 'family') {
+      state = fam.state;
+      activeTab = state.tab || 'plan';
+      lastTab = null;
+    }
+    persistFamily();
+    saveSpacePref();
+    startFamilySync();
+    if (space === 'family') syncFamily({ manual: true });
+    render();
+    if (space === 'my') renderSpaceBar();
+    toast('Вы снова в семье «' + fInfo.name + '»');
+  } catch (e) {
+    if (fam && !fam.account) {
+      famClaimError = (e && e.userMessage) || 'Не удалось привязать семью к аккаунту.';
+      refreshOpenFamilySheet();
+    }
+  }
 }
 
 async function accountRegister(email, password) {
@@ -2143,10 +2320,26 @@ function accountLogout() {
   userSyncError = '';
   userSyncBusy = false;
 
+  /* Семья, привязанная к аккаунту, убирается с устройства до следующего входа
+     (на сервере она остаётся и вернётся при входе в аккаунт, в т.ч. на другом устройстве).
+     Семья, к которой присоединились анонимно, остаётся как была. */
+  let leftAccountFamily = false;
+  if (fam && fam.info && fam.account) {
+    if (syncSoonTimer) { clearTimeout(syncSoonTimer); syncSoonTimer = null; }
+    if (syncInterval) { clearInterval(syncInterval); syncInterval = null; }
+    fam = null;
+    famClaimError = '';
+    try { localStorage.removeItem(FAM_KEY); } catch (e) {}
+    syncError = '';
+    syncBusy = false;
+    leftAccountFamily = true;
+  }
+
   myState = freshState();
   myState.tab = 'products';
   try { localStorage.setItem(LS_KEY, JSON.stringify(myState)); } catch (e) {}
-  if (!(space === 'family' && fam && fam.info)) {
+  if (leftAccountFamily || !(space === 'family' && fam && fam.info)) {
+    if (space === 'family') { space = 'my'; saveSpacePref(); }
     state = myState;
     activeTab = 'products';
   }
@@ -2171,7 +2364,7 @@ async function famCreateFlow() {
   render();
 
   try {
-    const res = await sbRequest('/rest/v1/rpc/create_family', {
+    const res = await famRequest('/rest/v1/rpc/create_family', {
       method: 'POST',
       body: JSON.stringify({ p_name: name, p_member_name: member })
     });
@@ -2189,12 +2382,14 @@ async function famCreateFlow() {
     fam = {
       info: { id: info.id, name: info.name || name, code: info.code },
       state: fstate, base: {}, snap: {}, dirty: SYNC_KEYS.slice(),
-      members: (session && session.user_id) ? [{ user_id: session.user_id, name: member }] : []
+      members: famActorId() ? [{ user_id: famActorId(), name: member }] : [],
+      me: member, account: isUserLoggedIn()
     };
     space = 'family';
     state = fam.state;
     activeTab = 'plan';
     familyBusy = false;
+    famClaimError = '';
     pendingInvite = '';
     famDraft = { name: '', member: '', code: '', member2: '' };
     saveSpacePref();
@@ -2230,7 +2425,7 @@ async function famJoinFlow() {
   render();
 
   try {
-    const res = await sbRequest('/rest/v1/rpc/join_family', {
+    const res = await famRequest('/rest/v1/rpc/join_family', {
       method: 'POST',
       body: JSON.stringify({ p_code: code, p_member_name: member })
     });
@@ -2245,12 +2440,14 @@ async function famJoinFlow() {
     fam = {
       info: { id: info.id, name: info.name || 'Семья', code: info.code || code },
       state: fstate, base: {}, snap: {}, dirty: [],
-      members: (session && session.user_id) ? [{ user_id: session.user_id, name: member }] : []
+      members: famActorId() ? [{ user_id: famActorId(), name: member }] : [],
+      me: member, account: isUserLoggedIn()
     };
     space = 'family';
     state = fam.state;
     activeTab = 'plan';
     familyBusy = false;
+    famClaimError = '';
     pendingInvite = '';
     famDraft = { name: '', member: '', code: '', member2: '' };
     saveSpacePref();
@@ -2272,7 +2469,7 @@ async function leaveFamilyFlow() {
   if (familyBusy) return;
   familyBusy = true;
   try {
-    const res = await sbRequest('/rest/v1/rpc/leave_family', { method: 'POST', body: '{}' });
+    const res = await famRequest('/rest/v1/rpc/leave_family', { method: 'POST', body: '{}' });
     if (!res.ok) throw await sbErrFrom(res, 'Не удалось выйти из семьи. Попробуйте ещё раз.');
   } catch (e) {
     familyBusy = false;
@@ -2281,6 +2478,7 @@ async function leaveFamilyFlow() {
   }
   familyBusy = false;
   fam = null;
+  famClaimError = '';
   try { localStorage.removeItem(FAM_KEY); } catch (e) {}
   if (syncSoonTimer) { clearTimeout(syncSoonTimer); syncSoonTimer = null; }
   if (syncInterval) { clearInterval(syncInterval); syncInterval = null; }
@@ -2306,6 +2504,9 @@ function viewFamilyOnboard() {
     '<p>Общий раздел для семьи: продукты, меню на неделю, покупки и «Не нравится» видны и редактируются на всех телефонах участников.</p></section>';
 
   if (familyError) html += '<div class="ai-error" id="famError">' + esc(familyError) + '</div>';
+  if (isUserLoggedIn() && userSession && userSession.email) {
+    html += '<p class="ai-hint">Вы вошли в аккаунт ' + esc(userSession.email) + ' — созданная или найденная семья привяжется к нему и появится при входе на других устройствах.</p>';
+  }
 
   if (pendingInvite) {
     html += '<div class="fam-invite"><span class="fam-invite-ico">💌</span><div>' +
@@ -2442,7 +2643,7 @@ async function copyFamilyCode() {
 function openFamilySheet() {
   if (!fam || !fam.info) return;
   const info = fam.info;
-  const me = (session && session.user_id) || '';
+  const me = famActorId();
   const members = (fam.members || []).slice();
 
   let membersHtml;
@@ -2481,8 +2682,11 @@ function openFamilySheet() {
       '<p class="ai-lead">Отправьте ссылку или код близким: пусть откроют приложение, введут код — и присоединятся. Меню, продукты и покупки у всех участников будут общими.</p>' +
       '<h4>Участники</h4><div class="fam-members">' + membersHtml + '</div>' +
       '<div class="fam-rules"><b>Общее:</b> продукты, меню на неделю, покупки и «Не нравится».<br><b>Личное:</b> избранное, ключ ИИ и сам раздел «Моё» на этом телефоне.</div>' +
+      (famClaimError ? '<div class="ai-error">' + esc(famClaimError) + '</div>' : '') +
       status +
-      '<p class="fam-tiny">Вход анонимный — без почты и пароля. Если очистить данные браузера, устройство выйдет из семьи; присоединиться можно снова по коду.</p>' +
+      (fam.account
+        ? '<p class="fam-tiny">Семья привязана к вашему аккаунту' + (userSession && userSession.email ? ' (' + esc(userSession.email) + ')' : '') + ' — при входе в аккаунт на другом устройстве она появится автоматически.</p>'
+        : '<p class="fam-tiny">Вход анонимный — без почты и пароля. Если очистить данные браузера, устройство выйдет из семьи; присоединиться можно снова по коду. Войдите в аккаунт, чтобы привязать семью к нему.</p>') +
     '</div>' +
     '<div class="sheet-foot">' +
       '<button class="btn grow" data-action="close">Закрыть</button>' +
@@ -2498,7 +2702,9 @@ function familySheetSig() {
     b: syncBusy,
     d: !!(fam && fam.dirty && fam.dirty.length),
     m: (fam && fam.members) || [],
-    i: (fam && fam.info) || null
+    i: (fam && fam.info) || null,
+    a: !!(fam && fam.account),
+    c: famClaimError
   });
 }
 
@@ -3655,4 +3861,5 @@ if (location.hash && location.hash.indexOf('access_token=') !== -1) {
 } else if (isUserLoggedIn()) {
   startUserSync();
   syncUser({ manual: true });
+  if (fam && fam.info && !fam.account) reconcileFamilyWithAccount();
 }
