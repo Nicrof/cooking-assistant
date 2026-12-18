@@ -89,6 +89,28 @@ const MEAL_SLOTS = [
   { key: 'dinner', label: 'Ужин' }
 ];
 
+/* Категории блюд для списка выбора */
+const DISH_CATS = [
+  { id: 'all', label: 'Все' },
+  { id: 'Основное', label: 'Вторые блюда' },
+  { id: 'Суп', label: 'Супы' },
+  { id: 'Салат', label: 'Салаты' },
+  { id: 'Завтрак', label: 'Завтраки' },
+  { id: 'Выпечка', label: 'Выпечка' },
+  { id: 'Закуска', label: 'Закуски' }
+];
+
+function catLabel(cat) {
+  for (let i = 0; i < DISH_CATS.length; i++) {
+    if (DISH_CATS[i].id === cat) return DISH_CATS[i].label;
+  }
+  return cat || 'Другое';
+}
+
+function catTag(cat) {
+  return cat === 'Основное' ? 'второе' : String(cat || '').toLowerCase();
+}
+
 function emptyPlan() {
   const p = [];
   for (let i = 0; i < DAYS; i++) p.push({ lunch: null, dinner: null });
@@ -334,7 +356,7 @@ function pickerDishes(mealKey) {
     .filter(function (x) { return !x.cookable && x.have.length > 0 && x.missing.length <= limit; })
     .sort(function (a, b) { return a.missing.length - b.missing.length || a.r.time - b.r.time; });
 
-  return { ready: ready, almost: almost };
+  return { ready: ready, almost: almost, all: scored };
 }
 
 function cleanPlan() {
@@ -1634,7 +1656,8 @@ function dishCard(r, opts) {
   opts = opts || {};
   const tags = [];
   if (r.time <= 30) tags.push('быстро');
-  tags.push(r.cat.toLowerCase());
+  tags.push(catTag(r.cat));
+  if (r.asian) tags.push('азия');
   const badge = opts.badge ? '<span class="dish-badge">' + esc(opts.badge) + '</span>' : '';
   const t = opts.target
     ? ' data-day="' + opts.target.day + '" data-meal="' + opts.target.meal + '"'
@@ -1987,7 +2010,7 @@ function openSlotChooser(id) {
 
 function openPicker(day, meal) {
   if (aiAbort) { const a = aiAbort; aiAbort = null; try { a.abort(); } catch (e) {} }
-  picker = { day: day, meal: meal, ai: [], aiLoading: false, aiError: '' };
+  picker = { day: day, meal: meal, cat: 'all', ai: [], aiLoading: false, aiError: '' };
   renderPicker();
   const el = $('#picker');
   el.hidden = false;
@@ -2006,6 +2029,22 @@ function closePicker() {
   }, 300);
 }
 
+function pickerGroups(list) {
+  const map = {};
+  list.forEach(function (x) {
+    const c = x.r.cat || 'Основное';
+    (map[c] = map[c] || []).push(x);
+  });
+  const out = [];
+  const order = DISH_CATS.map(function (c) { return c.id; }).filter(function (c) { return c !== 'all'; });
+  order.concat(Object.keys(map)).forEach(function (c) {
+    if (!map[c] || !map[c].length) return;
+    if (out.some(function (g) { return g.cat === c; })) return;
+    out.push({ cat: c, label: catLabel(c), items: map[c] });
+  });
+  return out;
+}
+
 function renderPicker() {
   if (!picker) return;
   prunePickerAI();
@@ -2016,6 +2055,52 @@ function renderPicker() {
   const p = pickerDishes(meal);
   const cur = state.plan[picker.day][meal];
 
+  const all = p.ready.concat(p.almost);
+  const counts = {};
+  all.forEach(function (x) {
+    const c = x.r.cat || 'Основное';
+    counts[c] = (counts[c] || 0) + 1;
+  });
+  let activeCat = picker.cat || 'all';
+  if (activeCat !== 'all' && !counts[activeCat]) activeCat = 'all';
+  picker.cat = activeCat;
+
+  const inCat = function (x) { return activeCat === 'all' || (x.r.cat || 'Основное') === activeCat; };
+  const ready = p.ready.filter(inCat);
+  const almost = p.almost.filter(inCat);
+
+  const catsHtml = DISH_CATS.filter(function (c) {
+    return c.id === 'all' || counts[c.id];
+  }).map(function (c) {
+    const n = c.id === 'all' ? all.length : counts[c.id];
+    return '<button class="chip cat-chip' + (activeCat === c.id ? ' on' : '') + '" data-action="pickCat" data-cat="' + esc(c.id) + '">' +
+      esc(c.label) + '<span class="cat-n">' + n + '</span></button>';
+  }).join('');
+
+  function gridHtml(list, makeOpts) {
+    let h = '';
+    pickerGroups(list).forEach(function (g) {
+      h += '<div class="pick-group"><span>' + esc(g.label) + '</span><span class="pick-group-n">' + g.items.length + '</span></div>' +
+        '<div class="pick-grid">' +
+        g.items.map(function (x) { return pickCard(x.r, makeOpts(x)); }).join('') +
+        '</div>';
+    });
+    return h;
+  }
+
+  function readyOpts(x) {
+    const s = slotOf(x.r.id);
+    return { sub: s ? 'сейчас в меню: День ' + (s.day + 1) + ' · ' + mealLabel(s.meal) : '' };
+  }
+
+  function almostOpts(x) {
+    return {
+      badge: 'докупить ' + x.missing.length,
+      warn: true,
+      sub: 'не хватает: ' + x.missing.map(function (m) { return m.n; }).join(', ')
+    };
+  }
+
   let html = '<div class="picker-head">' +
     '<button class="back" data-action="closePicker" aria-label="Назад">‹</button>' +
     '<div class="picker-titles"><div class="picker-kicker">День ' + (picker.day + 1) + ' · ' + mealLabel(meal) + '</div>' +
@@ -2023,30 +2108,27 @@ function renderPicker() {
     '<div class="picker-body">' +
     '<div class="plan-tools">' +
     '<button class="chip toggle' + (state.onlyQuick ? ' on' : '') + '" data-action="quick">⚡ до 30 мин</button>' +
-    '<span class="picker-note">только блюда с мясом</span></div>';
+    '<span class="picker-note">только блюда с мясом</span></div>' +
+    '<div class="cat-tabs" role="tablist" aria-label="Категории блюд">' + catsHtml + '</div>';
 
-  html += '<div class="section-head"><span>Можно приготовить сейчас</span><span class="count">' + p.ready.length + '</span></div>';
-  if (p.ready.length) {
-    p.ready.forEach(function (x) {
-      const s = slotOf(x.r.id);
-      const sub = s ? 'сейчас в меню: День ' + (s.day + 1) + ' · ' + mealLabel(s.meal) : '';
-      html += pickCard(x.r, { sub: sub });
-    });
+  html += '<div class="section-head"><span>Можно приготовить сейчас</span><span class="count">' + ready.length + '</span></div>';
+  if (ready.length) {
+    html += gridHtml(ready, readyOpts);
   } else {
-    html += '<div class="pick-empty">Из ваших продуктов сейчас нет готовых мясных блюд на ' + mealLabel(meal).toLowerCase() + '. Посмотрите варианты с докупкой ниже.</div>';
+    html += '<div class="pick-empty">' + (activeCat === 'all'
+      ? 'Из ваших продуктов сейчас нет готовых мясных блюд на ' + mealLabel(meal).toLowerCase() + '. Посмотрите варианты с докупкой ниже.'
+      : 'В категории «' + esc(catLabel(activeCat)) + '» сейчас нет готовых блюд. Выберите другую категорию или посмотрите варианты с докупкой ниже.') +
+      '</div>';
   }
 
-  html += '<div class="section-head pick-second"><span>Докупить — и приготовить</span><span class="count">' + p.almost.length + '</span></div>';
-  if (p.almost.length) {
-    p.almost.forEach(function (x) {
-      html += pickCard(x.r, {
-        badge: 'докупить ' + x.missing.length,
-        warn: true,
-        sub: 'не хватает: ' + x.missing.map(function (m) { return m.n; }).join(', ')
-      });
-    });
+  html += '<div class="section-head pick-second"><span>Докупить — и приготовить</span><span class="count">' + almost.length + '</span></div>';
+  if (almost.length) {
+    html += gridHtml(almost, almostOpts);
   } else {
-    html += '<div class="pick-empty">Нет блюд, для которых не хватало бы 1–2 продуктов.</div>';
+    html += '<div class="pick-empty">' + (activeCat === 'all'
+      ? 'Нет блюд, для которых не хватало бы 1–2 продуктов.'
+      : 'В категории «' + esc(catLabel(activeCat)) + '» нет блюд с докупкой 1–2 продуктов.') +
+      '</div>';
   }
 
   html += aiBoxHtml();
@@ -2151,6 +2233,13 @@ document.addEventListener('click', function (e) {
     save();
     render();
     if (picker) renderPicker();
+  } else if (a === 'pickCat') {
+    if (picker) {
+      picker.cat = el.dataset.cat || 'all';
+      renderPicker();
+      const pb = document.querySelector('#picker .picker-body');
+      if (pb) pb.scrollTop = 0;
+    }
   } else if (a === 'check') {
     toggleCheck(el.dataset.key);
   } else if (a === 'aiGenerate') {
