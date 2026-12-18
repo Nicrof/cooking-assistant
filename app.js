@@ -148,6 +148,7 @@ const DEFAULTS = {
   favorites: [],
   dislikes: [],
   checked: {},
+  shopExtra: [],
   onlyQuick: false,
   tab: 'products',
   aiRecipes: []
@@ -182,6 +183,9 @@ function sanitizeState(s) {
   ['products', 'excluded', 'favorites', 'dislikes'].forEach(function (k) {
     if (!Array.isArray(out[k])) out[k] = [];
   });
+  out.shopExtra = Array.isArray(out.shopExtra)
+    ? out.shopExtra.filter(function (x) { return typeof x === 'string' && x.trim(); })
+    : [];
   if (!out.checked || typeof out.checked !== 'object' || Array.isArray(out.checked)) out.checked = {};
   if (!Array.isArray(out.aiRecipes)) out.aiRecipes = [];
   out.aiRecipes = out.aiRecipes.filter(okAIRecord);
@@ -206,11 +210,11 @@ const SPACE_KEY = 'recipeApp.space.v1';
 const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
-const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes'];
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'shopExtra'];
 /* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
 const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
 const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
-const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'favorites'];
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'favorites', 'shopExtra'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -488,6 +492,56 @@ function shopItemsFor(ids) {
 
 function shopItems() {
   return shopItemsFor(filledIds());
+}
+
+/* Полный список покупок: недостающее из меню + то, что добавлено вручную */
+function allShopItems() {
+  const map = {};
+  shopItems().forEach(function (it) {
+    map[canon(it.name)] = { name: it.name, cat: it.cat, qty: it.qty, manual: false, manualOnly: false };
+  });
+  (state.shopExtra || []).forEach(function (raw) {
+    const name = String(raw || '').trim();
+    if (!name) return;
+    const c = canon(name);
+    if (map[c]) {
+      map[c].manual = true;
+    } else {
+      map[c] = { name: name, cat: catOf(name), qty: '', manual: true, manualOnly: true };
+    }
+  });
+  return Object.keys(map).map(function (k) { return map[k]; })
+    .sort(function (a, b) {
+      const ca = CAT_ORDER.indexOf(a.cat), cb = CAT_ORDER.indexOf(b.cat);
+      if (ca !== cb) return ca - cb;
+      return (a.manualOnly ? 1 : 0) - (b.manualOnly ? 1 : 0);
+    });
+}
+
+function addShopExtra(name) {
+  const n = String(name || '').trim().slice(0, 60);
+  if (!n) return;
+  if (!Array.isArray(state.shopExtra)) state.shopExtra = [];
+  const c = canon(n);
+  if (state.shopExtra.some(function (x) { return canon(x) === c; })) {
+    toast('Уже в списке покупок');
+    return;
+  }
+  state.shopExtra.push(n);
+  delete state.checked[c];
+  save();
+  render();
+  toast('Добавлено в список покупок');
+}
+
+function removeShopExtra(name) {
+  const c = canon(name);
+  state.shopExtra = (state.shopExtra || []).filter(function (x) { return canon(x) !== c; });
+  const stillInMenu = shopItems().some(function (it) { return canon(it.name) === c; });
+  if (!stillInMenu) delete state.checked[c];
+  save();
+  render();
+  toast('Удалено из списка покупок');
 }
 
 /* ---------- ИИ-помощник: «✨ Придумай ещё» ---------- */
@@ -1060,7 +1114,7 @@ async function sbErrFrom(res, fallback) {
 function applyRemoteKey(k, v) {
   if (k === 'plan') state.plan = normalizePlan(v);
   else if (k === 'aiRecipes') state.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
-  else if (k === 'products' || k === 'excluded' || k === 'dislikes') state[k] = Array.isArray(v) ? v.slice() : [];
+  else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') state[k] = Array.isArray(v) ? v.slice() : [];
   else if (k === 'checked') state.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
 }
 
@@ -1275,7 +1329,7 @@ function markUserDirty() {
 function applyPersonalKey(k, v) {
   if (k === 'plan') myState.plan = normalizePlan(v);
   else if (k === 'aiRecipes') myState.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
-  else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'favorites') {
+  else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'favorites' || k === 'shopExtra') {
     myState[k] = Array.isArray(v) ? v.slice() : [];
   } else if (k === 'checked') {
     myState.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
@@ -2546,19 +2600,30 @@ function viewPlan() {
 }
 
 function viewShop() {
-  if (!filledCount()) {
-    return emptyState('🛒', 'Пока нечего покупать', 'Выберите блюда в меню — и здесь появится список того, что нужно докупить.', 'plan', 'К меню');
-  }
-
-  const items = shopItems();
-  if (!items.length) {
-    return emptyState('✅', 'Всё есть', 'Для блюд в меню ничего покупать не нужно.', 'plan', 'К меню');
-  }
-
+  const items = allShopItems();
   const done = items.filter(function (i) { return !!state.checked[canon(i.name)]; }).length;
+
   let html = '<section class="hero small"><h1>Список покупок</h1><p>' +
-    done + ' из ' + items.length + ' уже куплено</p></section>' +
-    '<div class="bar wide"><i style="width:' + (done / items.length * 100) + '%"></i></div>';
+    (items.length
+      ? done + ' из ' + items.length + ' уже куплено'
+      : 'Продукты из меню и ваши покупки — в одном списке') +
+    '</p></section>';
+
+  html += '<form class="add-row small shop-add" id="shopForm" autocomplete="off">' +
+    '<input id="shopInput" maxlength="60" placeholder="Что купить? Например, хлеб" />' +
+    '<button class="add-btn" type="submit" aria-label="Добавить в список покупок">' + plusIcon('add-plus-ico') + '</button></form>';
+
+  if (!items.length) {
+    html += '<div class="shop-empty">' +
+      '<div class="empty-emoji">🛒</div>' +
+      '<div class="empty-title">Список покупок пуст</div>' +
+      '<div class="empty-text">Добавьте что-нибудь вручную в поле выше — или выберите блюда в меню, и недостающие продукты появятся здесь автоматически.</div>' +
+      '<button class="btn btn-block" data-action="tab" data-tab="plan">К меню</button>' +
+      '</div>';
+    return html;
+  }
+
+  html += '<div class="bar wide"><i style="width:' + (done / items.length * 100) + '%"></i></div>';
 
   const groups = {};
   items.forEach(function (i) { (groups[i.cat] = groups[i.cat] || []).push(i); });
@@ -2569,10 +2634,16 @@ function viewShop() {
     groups[c].forEach(function (i) {
       const key = canon(i.name);
       const on = !!state.checked[key];
-      html += '<button class="shop-item' + (on ? ' done' : '') + '" data-action="check" data-key="' + esc(key) + '">' +
+      html += '<div class="shop-line">' +
+        '<button class="shop-item' + (on ? ' done' : '') + '" data-action="check" data-key="' + esc(key) + '">' +
         '<span class="checkbox">' + (on ? '✓' : '') + '</span>' +
         '<span class="shop-name">' + esc(i.name) + '</span>' +
-        '<span class="shop-qty">' + esc(i.qty) + '</span></button>';
+        '<span class="shop-qty">' + esc(i.qty || (i.manual ? 'вручную' : '')) + '</span>' +
+        '</button>' +
+        (i.manual
+          ? '<button class="shop-del" data-action="removeShopExtra" data-name="' + esc(i.name) + '" aria-label="Удалить из списка покупок" title="Удалить">×</button>'
+          : '') +
+        '</div>';
     });
     html += '</div>';
   });
@@ -3000,6 +3071,8 @@ document.addEventListener('click', function (e) {
     }
   } else if (a === 'check') {
     toggleCheck(el.dataset.key);
+  } else if (a === 'removeShopExtra') {
+    removeShopExtra(el.dataset.name);
   } else if (a === 'aiGenerate') {
     runAI();
   } else if (a === 'aiSettings') {
@@ -3098,6 +3171,9 @@ document.addEventListener('submit', function (e) {
   } else if (e.target.id === 'excForm') {
     const input = $('#excInput');
     addExcluded(input.value);
+  } else if (e.target.id === 'shopForm') {
+    const input = $('#shopInput');
+    addShopExtra(input.value);
   }
 });
 

@@ -627,6 +627,29 @@ button { font-family: inherit; }
 
 /* ---------- покупки ---------- */
 
+.shop-add { margin: 12px 0 16px; }
+.shop-line { display: flex; align-items: stretch; gap: 6px; margin-bottom: 7px; }
+.shop-line .shop-item { margin-bottom: 0; flex: 1 1 auto; min-width: 0; }
+.shop-del {
+  flex: 0 0 40px;
+  width: 40px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform .12s, color .14s, border-color .14s;
+}
+.shop-del:active { transform: scale(.94); color: var(--bad); border-color: rgba(var(--bad-rgb), .35); }
+.shop-empty { text-align: center; padding: 30px 20px 20px; }
+.shop-empty .empty-emoji { font-size: 46px; margin-bottom: 12px; }
+
 .shop-item {
   display: flex;
   align-items: center;
