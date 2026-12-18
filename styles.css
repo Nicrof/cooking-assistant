@@ -341,9 +341,9 @@ button { font-family: inherit; }
   background:
     radial-gradient(360px 220px at 108% -18%, rgba(255, 255, 255, .26), transparent 70%),
     linear-gradient(135deg, #7c3aed 0%, #b83be0 46%, #ff3d8b 100%);
-  border: 1px solid rgba(255, 255, 255, .16);
+  border: 0;
   overflow: hidden;
-  box-shadow: 0 18px 42px rgba(124, 58, 237, .28), inset 0 1px 0 rgba(255, 255, 255, .18);
+  box-shadow: 0 18px 42px rgba(124, 58, 237, .28), inset 0 1px 0 rgba(255, 255, 255, .14);
 }
 .banner::after {
   content: '';
@@ -374,16 +374,17 @@ button { font-family: inherit; }
   height: 62px;
   flex: 0 0 62px;
   border-radius: 50%;
-  display: grid;
-  place-items: center;
-  grid-auto-flow: column;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   background: rgba(255, 255, 255, .16);
   border: 1px solid rgba(255, 255, 255, .32);
   backdrop-filter: blur(6px);
   color: #ffffff;
 }
-.ring b { font-size: 22px; }
-.ring span { font-size: 12px; color: rgba(255, 255, 255, .82); align-self: center; margin-top: 2px; }
+.ring b { font-size: 22px; line-height: 1; }
+.ring span { font-size: 12px; color: rgba(255, 255, 255, .82); margin-top: 4px; white-space: nowrap; }
 
 .bar {
   height: 6px;
@@ -1107,6 +1108,44 @@ button { font-family: inherit; }
   box-shadow: 0 8px 18px rgba(255, 79, 163, .3), inset 0 1px 0 rgba(255, 255, 255, .25);
 }
 .slot-plus svg { width: 20px; height: 20px; display: block; pointer-events: none; }
+
+/* несколько блюд в одном приёме пищи */
+.meal-dishes { display: flex; flex-direction: column; gap: 8px; }
+.meal-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0;
+  color: #ffd0ea;
+  background: rgba(255, 79, 163, .16);
+  border: 1px solid rgba(255, 79, 163, .3);
+}
+.add-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 15px;
+  border: 1px dashed rgba(255, 79, 163, .32);
+  background: rgba(255, 255, 255, .018);
+  color: #ffb8de;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background .14s, transform .14s, border-color .14s;
+}
+.add-more svg { width: 14px; height: 14px; display: block; pointer-events: none; }
+.add-more:active { transform: scale(.985); background: rgba(255, 79, 163, .08); border-color: rgba(255, 79, 163, .55); }
+.slot-row.already { opacity: .65; }
 
 .slot-text {
   flex: 1 1 auto;

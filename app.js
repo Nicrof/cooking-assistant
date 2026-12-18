@@ -89,16 +89,22 @@ const MEAL_SLOTS = [
   { key: 'dinner', label: 'Ужин' }
 ];
 
-/* Категории блюд для списка выбора */
+/* Категории блюд и порядок подачи: основное → салат → суп → остальное */
+const COURSE_ORDER = ['Основное', 'Салат', 'Суп', 'Завтрак', 'Выпечка', 'Закуска'];
 const DISH_CATS = [
   { id: 'all', label: 'Все' },
   { id: 'Основное', label: 'Вторые блюда' },
-  { id: 'Суп', label: 'Супы' },
   { id: 'Салат', label: 'Салаты' },
+  { id: 'Суп', label: 'Супы' },
   { id: 'Завтрак', label: 'Завтраки' },
   { id: 'Выпечка', label: 'Выпечка' },
   { id: 'Закуска', label: 'Закуски' }
 ];
+
+function catOrderIndex(cat) {
+  const i = COURSE_ORDER.indexOf(cat);
+  return i === -1 ? COURSE_ORDER.length : i;
+}
 
 function catLabel(cat) {
   for (let i = 0; i < DISH_CATS.length; i++) {
@@ -113,8 +119,16 @@ function catTag(cat) {
 
 function emptyPlan() {
   const p = [];
-  for (let i = 0; i < DAYS; i++) p.push({ lunch: null, dinner: null });
+  for (let i = 0; i < DAYS; i++) p.push({ lunch: [], dinner: [] });
   return p;
+}
+
+function planSlotArray(v) {
+  if (Array.isArray(v)) {
+    return v.filter(function (x, i, a) { return typeof x === 'string' && x && a.indexOf(x) === i; });
+  }
+  if (typeof v === 'string' && v) return [v];
+  return [];
 }
 
 const DEFAULTS = {
@@ -138,7 +152,10 @@ function freshState() {
 function normalizePlan(p) {
   if (!Array.isArray(p) || p.length !== DAYS) return emptyPlan();
   return p.map(function (d) {
-    return { lunch: (d && d.lunch) || null, dinner: (d && d.dinner) || null };
+    return {
+      lunch: planSlotArray(d && d.lunch),
+      dinner: planSlotArray(d && d.dinner)
+    };
   });
 }
 
@@ -285,7 +302,7 @@ function kindOf(r) {
   return 'веге';
 }
 
-/* В каждом приёме пищи должно быть мясо */
+/* Используется ИИ-помощником: сгенерированное блюдо должно быть с мясом */
 function isMeat(r) {
   return kindOf(r) === 'мясо';
 }
@@ -297,21 +314,34 @@ function pool() {
   });
 }
 
-function meatRecipes() {
-  return pool().filter(isMeat);
-}
-
-function readyMeatCount() {
-  return meatRecipes().filter(function (r) { return info(r).cookable; }).length;
+function readyDishCount() {
+  return pool().filter(function (r) { return info(r).cookable; }).length;
 }
 
 /* ---------- план: слоты, оценка, покупки ---------- */
 
+function slotIds(day, meal) {
+  const d = state.plan[day];
+  if (!d) return [];
+  return planSlotArray(d[meal]);
+}
+
+function setSlotIds(day, meal, ids) {
+  if (!state.plan[day]) state.plan[day] = { lunch: [], dinner: [] };
+  state.plan[day][meal] = planSlotArray(ids);
+}
+
+function sortIdsByCourse(ids) {
+  return ids.slice().sort(function (a, b) {
+    const ra = byId(a), rb = byId(b);
+    return catOrderIndex(ra ? ra.cat : 'Основное') - catOrderIndex(rb ? rb.cat : 'Основное');
+  });
+}
+
 function slotOf(id) {
   for (let d = 0; d < DAYS; d++) {
     for (let m = 0; m < MEAL_SLOTS.length; m++) {
-      const k = MEAL_SLOTS[m].key;
-      if (state.plan[d][k] === id) return { day: d, meal: k };
+      if (slotIds(d, MEAL_SLOTS[m].key).indexOf(id) !== -1) return { day: d, meal: MEAL_SLOTS[m].key };
     }
   }
   return null;
@@ -319,20 +349,26 @@ function slotOf(id) {
 
 function filledIds() {
   const ids = [];
-  state.plan.forEach(function (d) {
-    if (d.lunch) ids.push(d.lunch);
-    if (d.dinner) ids.push(d.dinner);
+  state.plan.forEach(function (d, day) {
+    MEAL_SLOTS.forEach(function (m) {
+      slotIds(day, m.key).forEach(function (id) { ids.push(id); });
+    });
   });
   return ids;
 }
 
+/* Количество приёмов пищи, в которых уже выбрано хотя бы одно блюдо */
 function filledCount() {
-  return filledIds().length;
+  let n = 0;
+  state.plan.forEach(function (d, day) {
+    MEAL_SLOTS.forEach(function (m) { if (slotIds(day, m.key).length) n++; });
+  });
+  return n;
 }
 
-/* На сколько полных дней (обед + ужин) хватит мясных блюд из продуктов */
+/* На сколько полных дней (обед + ужин) хватит блюд из продуктов */
 function potentialDays() {
-  const ready = meatRecipes().filter(function (r) { return info(r).cookable; });
+  const ready = pool().filter(function (r) { return info(r).cookable; });
   const lunches = ready.filter(function (r) { return mealsOf(r).indexOf('обед') !== -1; }).length;
   const dinners = ready.filter(function (r) { return mealsOf(r).indexOf('ужин') !== -1; }).length;
   return Math.max(0, Math.min(DAYS, lunches, dinners, Math.floor(ready.length / 2)));
@@ -341,7 +377,7 @@ function potentialDays() {
 /* Блюда для списка выбора в конкретный приём пищи */
 function pickerDishes(mealKey) {
   const mealName = mealKey === 'lunch' ? 'обед' : 'ужин';
-  let list = meatRecipes().filter(function (r) { return mealsOf(r).indexOf(mealName) !== -1; });
+  let list = pool().filter(function (r) { return mealsOf(r).indexOf(mealName) !== -1; });
   if (state.onlyQuick) list = list.filter(function (r) { return r.time <= 30; });
 
   const scored = list.map(function (r) { return Object.assign({ r: r }, info(r)); });
@@ -360,15 +396,15 @@ function pickerDishes(mealKey) {
 }
 
 function cleanPlan() {
-  state.plan.forEach(function (d) {
+  state.plan.forEach(function (d, day) {
     MEAL_SLOTS.forEach(function (m) {
-      const id = d[m.key];
-      if (!id) return;
-      const r = byId(id);
-      if (!r) { d[m.key] = null; return; }
-      const banned = state.dislikes.indexOf(r.id) !== -1 ||
-        r.ing.some(function (i) { return isExcluded(i.n); });
-      if (banned) d[m.key] = null;
+      const kept = slotIds(day, m.key).filter(function (id) {
+        const r = byId(id);
+        if (!r) return false;
+        if (state.dislikes.indexOf(r.id) !== -1) return false;
+        return !r.ing.some(function (i) { return isExcluded(i.n); });
+      });
+      setSlotIds(day, m.key, kept);
     });
   });
 }
@@ -1560,23 +1596,28 @@ function restore(id) {
 
 function assignSlot(day, meal, id) {
   if (!id || !byId(id)) return;
-  const prev = slotOf(id);
-  if (prev) state.plan[prev.day][prev.meal] = null;
-  state.plan[day][meal] = id;
+  const ids = slotIds(day, meal);
+  const already = ids.indexOf(id) !== -1;
+  if (!already) {
+    ids.push(id);
+    setSlotIds(day, meal, ids);
+  }
+  activeTab = 'plan';
+  state.tab = 'plan';
   save();
   closeModal();
   if (picker) closePicker();
-  activeTab = 'plan';
-  state.tab = 'plan';
   render();
+  if (already) {
+    toast('Это блюдо уже в этом приёме пищи');
+    return;
+  }
   const inf = info(byId(id));
-  const moved = prev && (prev.day !== day || prev.meal !== meal);
-  toast((moved ? 'Перенесено в меню' : 'Добавлено в меню') +
-    (inf.missing.length ? ' · докупить: ' + inf.missing.length : ''));
+  toast('Добавлено в меню' + (inf.missing.length ? ' · докупить: ' + inf.missing.length : ''));
 }
 
-function clearSlot(day, meal) {
-  state.plan[day][meal] = null;
+function removeFromSlot(day, meal, id) {
+  setSlotIds(day, meal, slotIds(day, meal).filter(function (x) { return x !== id; }));
   save();
   closeModal();
   render();
@@ -1585,9 +1626,12 @@ function clearSlot(day, meal) {
 }
 
 function removeFromPlan(id) {
-  state.plan.forEach(function (d) {
+  state.plan.forEach(function (d, day) {
     MEAL_SLOTS.forEach(function (m) {
-      if (d[m.key] === id) d[m.key] = null;
+      const ids = slotIds(day, m.key);
+      if (ids.indexOf(id) !== -1) {
+        setSlotIds(day, m.key, ids.filter(function (x) { return x !== id; }));
+      }
     });
   });
   save();
@@ -1710,7 +1754,7 @@ function slotButton(day, meal) {
 
 function viewProducts() {
   const total = state.products.length;
-  const ready = readyMeatCount();
+  const ready = readyDishCount();
   const quick = SUGGEST_PRODUCTS.filter(function (n) { return !hasProduct(n) && !isExcluded(n); }).slice(0, 10);
 
   const groups = {};
@@ -1767,8 +1811,8 @@ function viewProducts() {
   html += '</div>';
 
   html += '<div class="cta"><div class="cta-note">' +
-    (ready ? 'Сейчас доступно ' + ready + ' ' + plural(ready, 'мясное блюдо', 'мясных блюда', 'мясных блюд')
-           : 'Пока не хватает продуктов ни на одно блюдо с мясом') +
+    (ready ? 'Сейчас доступно ' + ready + ' ' + plural(ready, 'блюдо', 'блюда', 'блюд')
+           : 'Пока не хватает продуктов ни на одно блюдо') +
     '</div><button class="btn btn-primary btn-block" data-action="openMenu"' + (total ? '' : ' disabled') +
     '>Перейти к меню</button></div>';
 
@@ -1777,7 +1821,7 @@ function viewProducts() {
 
 function viewPlan() {
   if (!state.products.length) {
-    return emptyState('🧺', 'Пока пусто', 'Добавьте продукты, и мы покажем, какие мясные блюда можно приготовить.', 'products', 'Добавить продукты');
+    return emptyState('🧺', 'Пока пусто', 'Добавьте продукты, и мы покажем, какие блюда можно приготовить.', 'products', 'Добавить продукты');
   }
 
   const filled = filledCount();
@@ -1788,13 +1832,13 @@ function viewPlan() {
   if (filled === totalSlots) note = 'Полная неделя собрана — приятной готовки!';
   else if (!possible) note = 'Добавьте продукты или мясо — и появятся блюда для выбора.';
   else if (possible < DAYS) note = 'Продуктов хватает на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') + '. Остальные блюда можно выбрать с докупкой — они попадут в «Покупки».';
-  else note = 'Нажмите на «Обед» или «Ужин» в нужный день и выберите блюдо из списка.';
+  else note = 'Нажмите на «Обед» или «Ужин» и выберите блюдо — в один приём можно добавить несколько, например суп, основное и салат.';
 
   let html = '<div class="banner">' +
     '<div class="banner-top"><div><div class="banner-kicker">Меню на неделю</div>' +
     '<div class="banner-title">' + (possible ? 'Хватит на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') : 'Пока не из чего собрать') + '</div>' +
     '<div class="banner-sub">Выбрано ' + filled + ' из ' + totalSlots + ' приёмов пищи</div></div>' +
-    '<div class="ring"><b>' + possible + '</b><span>/7</span></div></div>' +
+    '<div class="ring"><b>' + possible + '</b><span>/ 7</span></div></div>' +
     '<div class="bar"><i style="width:' + Math.min(100, filled / totalSlots * 100) + '%"></i></div>' +
     '<div class="banner-note">' + note + '</div></div>';
 
@@ -1802,13 +1846,25 @@ function viewPlan() {
   state.plan.forEach(function (day, i) {
     html += '<div class="day"><div class="day-label">День ' + (i + 1) + '</div>';
     MEAL_SLOTS.forEach(function (m) {
-      const id = day[m.key];
-      const r = id && byId(id);
-      html += '<div class="meal-label">' + m.label + '</div>';
-      if (r) {
-        const inf = info(r);
-        const badge = inf.missing.length ? 'докупить ' + inf.missing.length : '';
-        html += dishCard(r, { badge: badge, target: { day: i, meal: m.key } });
+      const ids = sortIdsByCourse(slotIds(i, m.key));
+      html += '<div class="meal-label">' + m.label +
+        (ids.length > 1 ? '<span class="meal-count">' + ids.length + '</span>' : '') + '</div>';
+      if (ids.length) {
+        let cards = '';
+        ids.forEach(function (id) {
+          const r = byId(id);
+          if (!r) return;
+          const inf = info(r);
+          const badge = inf.missing.length ? 'докупить ' + inf.missing.length : '';
+          cards += dishCard(r, { badge: badge, target: { day: i, meal: m.key } });
+        });
+        if (cards) {
+          html += '<div class="meal-dishes">' + cards +
+            '<button class="add-more" data-action="pick" data-day="' + i + '" data-meal="' + m.key + '">' +
+            plusIcon('add-more-ico') + 'Добавить ещё</button></div>';
+        } else {
+          html += slotButton(i, m);
+        }
       } else {
         html += slotButton(i, m);
       }
@@ -1915,6 +1971,8 @@ function openDish(id, target) {
   const fav = state.favorites.indexOf(id) !== -1;
   const bad = state.dislikes.indexOf(id) !== -1;
   const slot = slotOf(id);
+  const targetIds = openTarget ? slotIds(openTarget.day, openTarget.meal) : [];
+  const inTarget = openTarget ? targetIds.indexOf(id) !== -1 : false;
 
   const ingHtml = r.ing.map(function (i) {
     const have = i.opt || isStaple(i.n) || hasProduct(i.n);
@@ -1932,12 +1990,10 @@ function openDish(id, target) {
     '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + ' Не то</button>';
 
   if (openTarget) {
-    const cur = state.plan[openTarget.day][openTarget.meal];
-    if (cur === id) {
-      foot += '<button class="btn grow" data-action="removeSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">Убрать из меню</button>';
+    if (inTarget) {
+      foot += '<button class="btn grow" data-action="removeSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '" data-id="' + id + '">Убрать из меню</button>';
     } else {
-      foot += '<button class="btn btn-primary grow" data-action="addToSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">' +
-        (cur ? 'Заменить' : 'Добавить') + '</button>';
+      foot += '<button class="btn btn-primary grow" data-action="addToSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">Добавить</button>';
     }
   } else if (bad) {
     foot += '<button class="btn btn-primary grow" data-action="restore" data-id="' + id + '">Вернуть в подбор</button>';
@@ -1947,11 +2003,17 @@ function openDish(id, target) {
     foot += '<button class="btn btn-primary grow" data-action="chooseSlot" data-id="' + id + '">В меню</button>';
   }
 
+  const targetNames = targetIds.map(function (x) {
+    const rr = byId(x);
+    return rr ? rr.title : '';
+  }).filter(Boolean);
+  const kind = kindOf(r);
+  const kindTag = kind === 'мясо' ? 'с мясом' : (kind === 'рыба' ? 'с рыбой' : 'без мяса');
   const targetNote = openTarget
-    ? '<div class="target-note">Добавляем: День ' + (openTarget.day + 1) + ' · ' + mealLabel(openTarget.meal) +
-      (slot && !(slot.day === openTarget.day && slot.meal === openTarget.meal)
-        ? ' · сейчас в меню: День ' + (slot.day + 1) + ' · ' + mealLabel(slot.meal) + ' (перенесём)'
-        : '') + '</div>'
+    ? '<div class="target-note">' + (inTarget
+        ? 'Это блюдо уже в меню: День ' + (openTarget.day + 1) + ' · ' + mealLabel(openTarget.meal)
+        : 'Добавляем: День ' + (openTarget.day + 1) + ' · ' + mealLabel(openTarget.meal) +
+          (targetNames.length ? ' · в приёме уже: ' + esc(targetNames.join(', ')) : '')) + '</div>'
     : '';
 
   const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
@@ -1962,9 +2024,10 @@ function openDish(id, target) {
     plural(r.servings, 'порция', 'порции', 'порций') + ' · ' + r.kcal + ' ккал</div></div>' +
     '<button class="x" data-action="close" aria-label="Закрыть">×</button></div>' +
     '<div class="sheet-body">' +
-    '<div class="pills"><span class="tag">' + esc(r.cat.toLowerCase()) + '</span>' +
+    '<div class="pills"><span class="tag">' + esc(catTag(r.cat)) + '</span>' +
+    (r.asian ? '<span class="tag">азия</span>' : '') +
     (r.time <= 30 ? '<span class="tag">быстро</span>' : '') +
-    '<span class="tag">с мясом</span>' +
+    '<span class="tag' + (kind === 'веге' ? ' ok' : '') + '">' + kindTag + '</span>' +
     (inf.missing.length
       ? '<span class="tag warn">докупить ' + inf.missing.length + '</span>'
       : '<span class="tag ok">всё есть</span>') + '</div>' +
@@ -1992,12 +2055,17 @@ function openSlotChooser(id) {
 
   for (let d = 0; d < DAYS; d++) {
     MEAL_SLOTS.forEach(function (m) {
-      const cur = state.plan[d][m.key];
-      const curR = cur && byId(cur);
-      html += '<button class="slot-row" data-action="assignSlot" data-day="' + d + '" data-meal="' + m.key + '" data-id="' + id + '">' +
+      const curIds = slotIds(d, m.key);
+      const curNames = curIds.map(function (x) {
+        const rr = byId(x);
+        return rr ? rr.title : '';
+      }).filter(Boolean);
+      const already = curIds.indexOf(id) !== -1;
+      const summary = already ? 'уже в меню' : (curNames.length ? 'в меню: ' + curNames.join(', ') : 'свободно');
+      html += '<button class="slot-row' + (already ? ' already' : '') + '" data-action="assignSlot" data-day="' + d + '" data-meal="' + m.key + '" data-id="' + id + '">' +
         '<span class="slot-day">День ' + (d + 1) + '</span>' +
         '<span class="slot-meal">' + m.label + '</span>' +
-        '<span class="slot-cur">' + (curR ? 'занято: ' + esc(curR.title) : 'свободно') + '</span>' +
+        '<span class="slot-cur">' + esc(summary) + '</span>' +
         '</button>';
     });
   }
@@ -2029,20 +2097,33 @@ function closePicker() {
   }, 300);
 }
 
-function pickerGroups(list) {
+/* Порядок категорий для подсказок: сначала то, чего ещё нет в приёме пищи,
+   основное → салаты → … → супы в конце */
+function suggestionCatOrder(day, meal) {
+  const present = {};
+  slotIds(day, meal).forEach(function (id) {
+    const r = byId(id);
+    if (r) present[r.cat || 'Основное'] = true;
+  });
+  const missing = [];
+  const have = [];
+  COURSE_ORDER.forEach(function (c) {
+    (present[c] ? have : missing).push(c);
+  });
+  return missing.concat(have);
+}
+
+function pickerGroups(list, catOrder) {
   const map = {};
   list.forEach(function (x) {
     const c = x.r.cat || 'Основное';
     (map[c] = map[c] || []).push(x);
   });
-  const out = [];
-  const order = DISH_CATS.map(function (c) { return c.id; }).filter(function (c) { return c !== 'all'; });
-  order.concat(Object.keys(map)).forEach(function (c) {
-    if (!map[c] || !map[c].length) return;
-    if (out.some(function (g) { return g.cat === c; })) return;
-    out.push({ cat: c, label: catLabel(c), items: map[c] });
+  const order = (catOrder || []).slice();
+  Object.keys(map).forEach(function (c) { if (order.indexOf(c) === -1) order.push(c); });
+  return order.filter(function (c) { return map[c] && map[c].length; }).map(function (c) {
+    return { cat: c, label: catLabel(c), items: map[c] };
   });
-  return out;
 }
 
 function renderPicker() {
@@ -2052,34 +2133,40 @@ function renderPicker() {
   const prevBody = el.querySelector('.picker-body');
   const prevScroll = prevBody ? prevBody.scrollTop : null;
   const meal = picker.meal;
+  const curIds = slotIds(picker.day, meal);
   const p = pickerDishes(meal);
-  const cur = state.plan[picker.day][meal];
 
-  const all = p.ready.concat(p.almost);
+  const notInSlot = function (x) { return curIds.indexOf(x.r.id) === -1; };
+  const readyAll = p.ready.filter(notInSlot);
+  const almostAll = p.almost.filter(notInSlot);
+  const all = readyAll.concat(almostAll);
+
   const counts = {};
   all.forEach(function (x) {
     const c = x.r.cat || 'Основное';
     counts[c] = (counts[c] || 0) + 1;
   });
+  const catOrder = suggestionCatOrder(picker.day, meal);
+  const orderedCats = catOrder.concat(Object.keys(counts).filter(function (c) { return catOrder.indexOf(c) === -1; }));
+
   let activeCat = picker.cat || 'all';
   if (activeCat !== 'all' && !counts[activeCat]) activeCat = 'all';
   picker.cat = activeCat;
 
   const inCat = function (x) { return activeCat === 'all' || (x.r.cat || 'Основное') === activeCat; };
-  const ready = p.ready.filter(inCat);
-  const almost = p.almost.filter(inCat);
+  const ready = readyAll.filter(inCat);
+  const almost = almostAll.filter(inCat);
 
-  const catsHtml = DISH_CATS.filter(function (c) {
-    return c.id === 'all' || counts[c.id];
-  }).map(function (c) {
-    const n = c.id === 'all' ? all.length : counts[c.id];
-    return '<button class="chip cat-chip' + (activeCat === c.id ? ' on' : '') + '" data-action="pickCat" data-cat="' + esc(c.id) + '">' +
-      esc(c.label) + '<span class="cat-n">' + n + '</span></button>';
-  }).join('');
+  let catsHtml = '<button class="chip cat-chip' + (activeCat === 'all' ? ' on' : '') + '" data-action="pickCat" data-cat="all">Все<span class="cat-n">' + all.length + '</span></button>';
+  orderedCats.forEach(function (c) {
+    if (!counts[c]) return;
+    catsHtml += '<button class="chip cat-chip' + (activeCat === c ? ' on' : '') + '" data-action="pickCat" data-cat="' + esc(c) + '">' +
+      esc(catLabel(c)) + '<span class="cat-n">' + counts[c] + '</span></button>';
+  });
 
   function gridHtml(list, makeOpts) {
     let h = '';
-    pickerGroups(list).forEach(function (g) {
+    pickerGroups(list, orderedCats).forEach(function (g) {
       h += '<div class="pick-group"><span>' + esc(g.label) + '</span><span class="pick-group-n">' + g.items.length + '</span></div>' +
         '<div class="pick-grid">' +
         g.items.map(function (x) { return pickCard(x.r, makeOpts(x)); }).join('') +
@@ -2104,11 +2191,11 @@ function renderPicker() {
   let html = '<div class="picker-head">' +
     '<button class="back" data-action="closePicker" aria-label="Назад">‹</button>' +
     '<div class="picker-titles"><div class="picker-kicker">День ' + (picker.day + 1) + ' · ' + mealLabel(meal) + '</div>' +
-    '<div class="picker-title">' + (cur ? 'Заменить блюдо' : 'Выберите блюдо') + '</div></div></div>' +
+    '<div class="picker-title">' + (curIds.length ? 'Добавить ещё блюдо' : 'Выберите блюдо') + '</div></div></div>' +
     '<div class="picker-body">' +
     '<div class="plan-tools">' +
     '<button class="chip toggle' + (state.onlyQuick ? ' on' : '') + '" data-action="quick">⚡ до 30 мин</button>' +
-    '<span class="picker-note">только блюда с мясом</span></div>' +
+    '<span class="picker-note">можно несколько блюд</span></div>' +
     '<div class="cat-tabs" role="tablist" aria-label="Категории блюд">' + catsHtml + '</div>';
 
   html += '<div class="section-head"><span>Можно приготовить сейчас</span><span class="count">' + ready.length + '</span></div>';
@@ -2116,7 +2203,7 @@ function renderPicker() {
     html += gridHtml(ready, readyOpts);
   } else {
     html += '<div class="pick-empty">' + (activeCat === 'all'
-      ? 'Из ваших продуктов сейчас нет готовых мясных блюд на ' + mealLabel(meal).toLowerCase() + '. Посмотрите варианты с докупкой ниже.'
+      ? 'Из ваших продуктов сейчас нет готовых блюд на ' + mealLabel(meal).toLowerCase() + (curIds.length ? ' — других вариантов не осталось.' : '. Посмотрите варианты с докупкой ниже.')
       : 'В категории «' + esc(catLabel(activeCat)) + '» сейчас нет готовых блюд. Выберите другую категорию или посмотрите варианты с докупкой ниже.') +
       '</div>';
   }
@@ -2155,7 +2242,7 @@ function renderHeader() {
     $('#headerBadge').textContent = '';
     return;
   }
-  const ready = state.products.length ? readyMeatCount() : 0;
+  const ready = state.products.length ? readyDishCount() : 0;
   $('#headerBadge').textContent = ready ? ready + ' ' + plural(ready, 'блюдо', 'блюда', 'блюд') : '';
 }
 
@@ -2221,7 +2308,7 @@ document.addEventListener('click', function (e) {
   } else if (a === 'addToSlot') {
     assignSlot(Number(el.dataset.day), el.dataset.meal, openId);
   } else if (a === 'removeSlot') {
-    clearSlot(Number(el.dataset.day), el.dataset.meal);
+    removeFromSlot(Number(el.dataset.day), el.dataset.meal, el.dataset.id);
   } else if (a === 'removeFromPlan') {
     removeFromPlan(el.dataset.id);
   } else if (a === 'chooseSlot') {
