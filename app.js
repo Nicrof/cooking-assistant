@@ -96,8 +96,10 @@ const MEAL_SLOTS = [
   { key: 'dinner', label: 'Ужин' }
 ];
 
-/* Категории блюд и порядок подачи: основное → салат → суп → остальное */
+/* Порядок показа блюд внутри приёма пищи: основное → салат → суп → остальное */
 const COURSE_ORDER = ['Основное', 'Салат', 'Суп', 'Завтрак', 'Выпечка', 'Закуска'];
+/* Градация важности подсказок в списке «Добавить ещё»: суп → второе → салат → выпечка → завтрак */
+const SUGGEST_ORDER = ['Суп', 'Основное', 'Салат', 'Выпечка', 'Завтрак', 'Закуска'];
 const DISH_CATS = [
   { id: 'all', label: 'Все' },
   { id: 'Основное', label: 'Вторые блюда' },
@@ -2111,8 +2113,8 @@ function closePicker() {
   }, 300);
 }
 
-/* Порядок категорий для подсказок: сначала то, чего ещё нет в приёме пищи,
-   основное → салаты → … → супы в конце */
+/* Порядок категорий для подсказок: сначала то, чего ещё нет в приёме пищи
+   (суп → второе → салат → выпечка → завтрак), уже выбранные категории — в конце */
 function suggestionCatOrder(day, meal) {
   const present = {};
   slotIds(day, meal).forEach(function (id) {
@@ -2121,7 +2123,7 @@ function suggestionCatOrder(day, meal) {
   });
   const missing = [];
   const have = [];
-  COURSE_ORDER.forEach(function (c) {
+  SUGGEST_ORDER.forEach(function (c) {
     (present[c] ? have : missing).push(c);
   });
   return missing.concat(have);
