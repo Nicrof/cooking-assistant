@@ -1927,6 +1927,25 @@ select.field {
 .fam-rename-btn { margin-top: 10px; }
 .fam-rename-btn svg { width: 16px; height: 16px; }
 
+.fam-member-del {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(var(--bad-rgb), .25);
+  background: rgba(var(--bad-rgb), .08);
+  color: var(--bad);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: transform .12s, background .14s, border-color .14s;
+}
+.fam-member-del svg { width: 15px; height: 15px; display: block; pointer-events: none; }
+.fam-member-del:hover { background: rgba(var(--bad-rgb), .16); }
+.fam-member-del:active { transform: scale(.92); }
+
 .fam-rules {
   margin: 4px 0 12px;
   padding: 12px 13px;

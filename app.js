@@ -1183,6 +1183,7 @@ function loadFamily() {
     f.members = Array.isArray(f.members) ? f.members : [];
     f.account = !!f.account; /* true — семья привязана к личному аккаунту, false — к анонимной сессии устройства */
     f.me = typeof f.me === 'string' ? f.me : '';
+    f.owner = typeof f.owner === 'string' ? f.owner : '';
     return f;
   } catch (e) {
     return null;
@@ -1478,15 +1479,33 @@ async function syncFamily(opt) {
     if (res3.ok) {
       const list = await res3.json();
       if (space === 'family' && fam === myFam && Array.isArray(list)) {
+        const meId = famActorId();
+        const stillMember = list.some(function (m) { return m && m.user_id === meId; });
+        if (!stillMember) {
+          /* нас больше нет в семье — владелец удалил (или членство потеряно) */
+          droppedFromFamily();
+          return;
+        }
         const before = JSON.stringify(myFam.members || []);
         if (before !== JSON.stringify(list)) {
           myFam.members = list;
-          const meId = famActorId();
           const mineRow = list.filter(function (m) { return m && m.user_id === meId; })[0];
           if (mineRow && mineRow.name) myFam.me = mineRow.name;
           persistFamily();
           refreshOpenFamilySheet();
         }
+      }
+    }
+
+    /* 4. Владелец семьи (кто может удалять участников) */
+    const resOwner = await famRequest('/rest/v1/families?id=eq.' + encodeURIComponent(fid) + '&select=created_by');
+    if (resOwner.ok) {
+      const ownerRows = await resOwner.json();
+      const ownerId = (Array.isArray(ownerRows) && ownerRows[0] && ownerRows[0].created_by) || '';
+      if (space === 'family' && fam === myFam && ownerId && myFam.owner !== ownerId) {
+        myFam.owner = ownerId;
+        persistFamily();
+        refreshOpenFamilySheet();
       }
     }
     syncError = '';
@@ -1957,11 +1976,12 @@ async function reconcileFamilyWithAccount() {
     const myName = myRows[0].name || '';
     if (!fid) return;
 
-    const r2 = await userRequest('/rest/v1/families?id=eq.' + encodeURIComponent(fid) + '&select=id,name,code');
+    const r2 = await userRequest('/rest/v1/families?id=eq.' + encodeURIComponent(fid) + '&select=id,name,code,created_by');
     if (!r2.ok) return;
     const famRows = await r2.json();
     if (!Array.isArray(famRows) || !famRows.length || !famRows[0].code) return;
     const fInfo = { id: famRows[0].id, name: famRows[0].name || 'Семья', code: famRows[0].code };
+    const fOwner = famRows[0].created_by || '';
 
     const fstate = freshState();
     fstate.tab = 'plan';
@@ -1992,7 +2012,8 @@ async function reconcileFamilyWithAccount() {
       dirty: [],
       members: members,
       me: myName,
-      account: true
+      account: true,
+      owner: fOwner
     };
     famClaimError = '';
     if (space === 'family') {
@@ -2486,7 +2507,7 @@ async function famCreateFlow() {
       info: { id: info.id, name: info.name || name, code: info.code },
       state: fstate, base: {}, snap: {}, dirty: SYNC_KEYS.slice(),
       members: famActorId() ? [{ user_id: famActorId(), name: member }] : [],
-      me: member, account: isUserLoggedIn()
+      me: member, account: isUserLoggedIn(), owner: famActorId()
     };
     space = 'family';
     state = fam.state;
@@ -2544,7 +2565,7 @@ async function famJoinFlow() {
       info: { id: info.id, name: info.name || 'Семья', code: info.code || code },
       state: fstate, base: {}, snap: {}, dirty: [],
       members: famActorId() ? [{ user_id: famActorId(), name: member }] : [],
-      me: member, account: isUserLoggedIn()
+      me: member, account: isUserLoggedIn(), owner: ''
     };
     space = 'family';
     state = fam.state;
@@ -2748,15 +2769,23 @@ function openFamilySheet() {
   const info = fam.info;
   const me = famActorId();
   const members = (fam.members || []).slice();
+  const iAmOwner = !!(fam.owner && fam.owner === me);
 
   let membersHtml;
   if (members.length) {
     membersHtml = members.map(function (m) {
       const nm = String((m && m.name) || 'Участник');
       const isMe = !!(m && m.user_id && m.user_id === me);
+      const isOwner = !!(m && m.user_id && fam.owner && m.user_id === fam.owner);
       const initial = Array.from(nm.trim())[0] || '🙂';
+      const tags = (isMe ? ' <em>· это вы</em>' : '') + (isOwner ? ' <em>· владелец</em>' : '');
+      const canDel = iAmOwner && !isMe && m && m.user_id;
       return '<div class="fam-member"><span class="fam-avatar">' + esc(initial.toUpperCase()) + '</span>' +
-        '<span class="fam-member-name">' + esc(nm) + (isMe ? ' <em>· это вы</em>' : '') + '</span></div>';
+        '<span class="fam-member-name">' + esc(nm) + tags + '</span>' +
+        (canDel
+          ? '<button type="button" class="fam-member-del" data-action="famRemoveMemberAsk" data-id="' + esc(m.user_id) + '" data-name="' + esc(nm) + '" aria-label="Удалить участника ' + esc(nm) + '" title="Удалить из семьи">' + uiIcon('trash') + '</button>'
+          : '') +
+        '</div>';
     }).join('');
   } else {
     membersHtml = '<div class="fam-member"><span class="fam-avatar">🙂</span><span class="fam-member-name">Вы</span></div>';
@@ -2880,6 +2909,105 @@ async function saveFamRename() {
   }
 }
 
+/* Участника удалил владелец: очищаем семью на этом устройстве и возвращаем «Моё» */
+function droppedFromFamily() {
+  const wasFamily = space === 'family';
+  if (syncSoonTimer) { clearTimeout(syncSoonTimer); syncSoonTimer = null; }
+  if (syncInterval) { clearInterval(syncInterval); syncInterval = null; }
+  fam = null;
+  famClaimError = '';
+  try { localStorage.removeItem(FAM_KEY); } catch (e) {}
+  syncError = '';
+  syncBusy = false;
+  familyBusy = false;
+  if (wasFamily) {
+    space = 'my';
+    state = myState;
+    activeTab = state.tab || 'products';
+    saveSpacePref();
+  }
+  closeOverlaysForSwitch();
+  lastTab = null;
+  render();
+  toast('Вас удалили из семьи');
+}
+
+function openFamRemoveConfirm(userId, name) {
+  if (!fam || !fam.info || !userId) return;
+  const nm = String(name || 'Участник');
+  const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
+    '<div class="sheet-grab"></div>' +
+    '<div class="sheet-head"><div class="sheet-emoji">👋</div>' +
+    '<div class="sheet-title"><h2>Удалить из семьи?</h2><div class="dish-meta">' + esc(nm) + '</div></div>' +
+    '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
+    '<div class="sheet-body">' +
+      '<div class="ai-error" id="famRemoveError" hidden></div>' +
+      '<p class="ai-lead">Участник «' + esc(nm) + '» потеряет доступ к общим продуктам, меню и покупкам семьи. Его личные данные в разделе «Моё» останутся на месте. При необходимости он сможет снова присоединиться по коду приглашения.</p>' +
+    '</div>' +
+    '<div class="sheet-foot">' +
+      '<button class="btn grow" data-action="close">Оставить</button>' +
+      '<button class="btn btn-danger grow" data-action="famRemoveMember" data-id="' + esc(userId) + '">Удалить</button>' +
+    '</div></div>';
+  showModal(html);
+}
+
+async function famRemoveMember(userId) {
+  if (!fam || !fam.info || !userId || familyBusy) return;
+  if (!fam.owner || fam.owner !== famActorId()) {
+    const errEl = $('#famRemoveError');
+    if (errEl) { errEl.hidden = false; errEl.textContent = 'Удалять участников может только владелец семьи.'; }
+    return;
+  }
+  if (userId === famActorId()) return;
+  const errEl = $('#famRemoveError');
+  const showErr = function (msg) {
+    if (!errEl) return;
+    errEl.hidden = !msg;
+    errEl.textContent = msg || '';
+  };
+  const btn = document.querySelector('#modal [data-action="famRemoveMember"]');
+  familyBusy = true;
+  showErr('');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Удаляем…'; }
+  try {
+    const res = await famRequest('/rest/v1/rpc/remove_family_member', {
+      method: 'POST',
+      body: JSON.stringify({ p_user_id: userId })
+    });
+    if (!res.ok) {
+      let raw = '';
+      try {
+        const d = await res.json();
+        raw = String((d && (d.message || d.msg || d.hint || d.error)) || '');
+      } catch (e) {}
+      let msg = 'Не удалось удалить участника. Попробуйте ещё раз.';
+      if (/could not find the function|remove_family_member|schema cache/i.test(raw) || res.status === 404) {
+        msg = 'Чтобы удалять участников, выполните SQL-скрипт supabase-family-owner.sql в Supabase (SQL Editor → Run).';
+      } else if (/not_owner/i.test(raw)) {
+        msg = 'Удалять участников может только владелец семьи.';
+      } else if (/member_not_found/i.test(raw)) {
+        msg = 'Этот участник уже не в семье.';
+      } else if (res.status === 401 || res.status === 403 || /row-level security|permission denied|not_authenticated/i.test(raw)) {
+        msg = 'Нет доступа. Проверьте, что выполнен SQL-скрипт supabase-family-owner.sql, и попробуйте снова.';
+      }
+      const err = new Error(raw || ('http_' + res.status));
+      err.userMessage = msg;
+      throw err;
+    }
+  } catch (e) {
+    familyBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Удалить'; }
+    showErr((e && e.userMessage) || 'Не удалось удалить участника. Проверьте связь и попробуйте ещё раз.');
+    return;
+  }
+  familyBusy = false;
+  fam.members = (fam.members || []).filter(function (m) { return !(m && m.user_id === userId); });
+  persistFamily();
+  openFamilySheet();
+  syncFamily({ manual: true });
+  toast('Участник удалён из семьи');
+}
+
 function familySheetSig() {
   return JSON.stringify({
     e: syncError,
@@ -2888,7 +3016,8 @@ function familySheetSig() {
     m: (fam && fam.members) || [],
     i: (fam && fam.info) || null,
     a: !!(fam && fam.account),
-    c: famClaimError
+    c: famClaimError,
+    o: (fam && fam.owner) || ''
   });
 }
 
@@ -4281,6 +4410,10 @@ document.addEventListener('click', function (e) {
     openFamilySheet();
   } else if (a === 'famRenameAsk') {
     openFamRename();
+  } else if (a === 'famRemoveMemberAsk') {
+    openFamRemoveConfirm(el.dataset.id, el.dataset.name);
+  } else if (a === 'famRemoveMember') {
+    famRemoveMember(el.dataset.id);
   } else if (a === 'famShare') {
     shareFamily();
   } else if (a === 'famCopyCode') {
