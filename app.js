@@ -40,6 +40,7 @@ const AI_PROVIDERS = {
 const AI_PROVIDER_ORDER = ['gemini', 'openrouter', 'groq', 'custom'];
 const MEAT_PRODUCTS = ['курица', 'фарш', 'говядина', 'сосиски', 'бекон', 'индейка', 'свинина', 'баранина', 'телятина', 'утка', 'ветчина', 'колбаса', 'печень'];
 const AI_MEAT = MEAT_PRODUCTS;
+const FISH_PRODUCTS = ['тунец', 'лосось', 'треска', 'минтай', 'горбуша', 'сельдь', 'скумбрия', 'судак'];
 const AI_SYSTEM = [
   'Ты опытный домашний повар. Придумываешь простые вкусные рецепты на русском языке.',
   'Отвечай ТОЛЬКО одним валидным JSON-объектом без markdown, без пояснений и без текста вокруг.',
@@ -312,7 +313,7 @@ function info(r) {
 function kindOf(r) {
   const names = r.ing.map(function (i) { return canon(i.n); });
   if (names.some(function (n) { return MEAT_PRODUCTS.indexOf(n) !== -1; })) return 'мясо';
-  if (names.some(function (n) { return n === 'тунец'; })) return 'рыба';
+  if (names.some(function (n) { return FISH_PRODUCTS.indexOf(n) !== -1; })) return 'рыба';
   return 'веге';
 }
 
@@ -1718,6 +1719,8 @@ function dishCard(r, opts) {
   if (r.time <= 30) tags.push('быстро');
   tags.push(catTag(r.cat));
   if (r.asian) tags.push('азия');
+  if (kindOf(r) === 'рыба') tags.push('рыба');
+  else if (kindOf(r) === 'веге') tags.push('без мяса');
   const badge = opts.badge ? '<span class="dish-badge">' + esc(opts.badge) + '</span>' : '';
   const t = opts.target
     ? ' data-day="' + opts.target.day + '" data-meal="' + opts.target.meal + '"'
