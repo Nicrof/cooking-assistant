@@ -2804,37 +2804,61 @@ function renderFamilyOnboarding() {
   const screen = $('#screen');
   screen.innerHTML = viewFamilyOnboard();
   $('#tabbar').innerHTML = '';
-  $('#headerBadge').textContent = '';
+  const hb = $('#headerBadge');
+  if (hb) hb.textContent = '';
   if (lastTab !== '__family_onboard__') { screen.scrollTop = 0; lastTab = '__family_onboard__'; }
+}
+
+/* ---------- шапка: аккаунт + семья слева, переключатель по центру, тема справа ---------- */
+
+function renderTopbarAccount() {
+  const el = $('#topbarAccount');
+  if (!el) return;
+  const logged = isUserLoggedIn();
+  const email = logged ? (userSession.email || '') : '';
+  const ch = (email.trim().charAt(0) || '?').toUpperCase();
+  const accLabel = logged ? ('Аккаунт: ' + email) : 'Войти или зарегистрироваться';
+  const accBtn = '<button class="account-btn' + (logged ? ' logged' : '') + '" data-action="account" aria-label="' + esc(accLabel) + '" title="' + esc(accLabel) + '">' +
+    (logged ? esc(ch) : uiIcon('user', 'account-ico')) + '</button>';
+  let meta = '';
+  if (fam && fam.info) {
+    const dirty = !!(fam.dirty && fam.dirty.length);
+    const st = (syncBusy || dirty)
+      ? '<span class="sync-dot busy"></span>'
+      : (syncError ? '<span class="sync-dot off"></span>' : '<span class="sync-dot ok"></span>');
+    const human = syncError ? 'нет связи с облаком' : ((syncBusy || dirty) ? 'сохраняем…' : 'всё сохранено');
+    meta = '<button class="account-fam" data-action="familyInfo" title="Семья: ' + esc(human) + '" aria-label="Ваша семья: ' + esc(fam.info.name) + ' — ' + esc(human) + '">' +
+      '<span class="account-fam-label">Ваша семья:</span>' +
+      '<span class="account-fam-row"><span class="account-fam-name">' + esc(fam.info.name) + '</span>' + st + '</span>' +
+      '</button>';
+  } else {
+    meta = '<button class="account-name' + (logged ? '' : ' muted') + '" data-action="account" title="' + esc(accLabel) + '">' +
+      esc(logged ? email : 'Войти в аккаунт') + '</button>';
+  }
+  el.innerHTML = accBtn + '<div class="account-meta">' + meta + '</div>';
+}
+
+function renderTopbarTools() {
+  const el = $('#topbarTools');
+  if (!el) return;
+  const themeLabel = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
+  el.innerHTML = '<button class="theme-btn" data-action="theme" aria-label="' + themeLabel + '" title="' + themeLabel + '">' +
+    uiIcon(theme === 'dark' ? 'sun' : 'moon', 'theme-ico') + '</button>';
 }
 
 /* ---------- панель «Моё | Семья» ---------- */
 
 function renderSpaceBar() {
   const el = $('#spacebar');
-  if (!el) return;
-  const inFam = space === 'family' && fam && fam.info;
-  let right = '';
-  if (inFam) {
-    const dirty = !!(fam.dirty && fam.dirty.length);
-    const st = (syncBusy || dirty)
-      ? '<span class="sync-dot busy"></span>'
-      : (syncError ? '<span class="sync-dot off"></span>' : '<span class="sync-dot ok"></span>');
-    const human = syncError ? 'нет связи с облаком' : ((syncBusy || dirty) ? 'сохраняем…' : 'всё сохранено');
-    right = '<button class="fam-chip" data-action="familyInfo" title="' + esc(human) + '" aria-label="Семья: ' + esc(human) + '">' +
-      '<span class="fam-chip-name">' + esc(fam.info.name) + '</span>' + st + '<span class="fam-chip-more">›</span></button>';
-  } else if (space === 'family') {
-    right = '<span class="space-hint">общий раздел</span>';
-  }
-  const themeLabel = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
-  const themeBtn = '<button class="theme-btn" data-action="theme" aria-label="' + themeLabel + '" title="' + themeLabel + '">' +
-    uiIcon(theme === 'dark' ? 'sun' : 'moon', 'theme-ico') + '</button>';
-  el.innerHTML = '<div class="space-toggle">' +
+  if (el) {
+    el.innerHTML = '<div class="space-toggle">' +
       '<button class="space-btn' + (space === 'my' ? ' active' : '') + '" data-action="space" data-space="my">' + uiIcon('user', 'space-ico') + '<span>Моё</span></button>' +
       '<button class="space-btn' + (space === 'family' ? ' active' : '') + '" data-action="space" data-space="family">' + uiIcon('users', 'space-ico') + '<span>Семья</span></button>' +
-    '</div>' +
-    '<div class="space-right">' + right + accountBtnHtml() + themeBtn + '</div>';
-  document.body.classList.toggle('family-mode', !!inFam);
+      '</div>';
+  }
+  renderTopbarAccount();
+  renderTopbarTools();
+  document.body.classList.toggle('family-mode', !!(space === 'family' && fam && fam.info));
 }
 
 /* ---------- панель семьи: код, участники, выход ---------- */
@@ -4413,12 +4437,14 @@ function renderTabs() {
 }
 
 function renderHeader() {
+  const badge = $('#headerBadge');
+  if (!badge) return;
   if (space === 'family' && !(fam && fam.info)) {
-    $('#headerBadge').textContent = '';
+    badge.textContent = '';
     return;
   }
   const ready = state.products.length ? readyDishCount() : 0;
-  $('#headerBadge').textContent = ready ? ready + ' ' + plural(ready, 'блюдо', 'блюда', 'блюд') : '';
+  badge.textContent = ready ? ready + ' ' + plural(ready, 'блюдо', 'блюда', 'блюд') : '';
 }
 
 function render() {

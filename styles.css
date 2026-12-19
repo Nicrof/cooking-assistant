@@ -170,71 +170,109 @@ html.pwa .app {
 }
 
 
-/* ---------- шапка ---------- */
+/* ---------- шапка: аккаунт слева, «Моё | Семья» по центру, тема справа ---------- */
 
 .topbar {
   flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: calc(12px + env(safe-area-inset-top)) 12px 10px;
+}
+
+.topbar-left {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: calc(16px + env(safe-area-inset-top)) 18px 14px;
+  gap: 5px;
+  min-width: 0;
+  justify-self: start;
+  max-width: 100%;
 }
 
-.brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1 1 auto; }
-.brand-text { min-width: 0; }
-
-.logo {
-  width: 42px;
-  height: 42px;
-  flex: 0 0 42px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  font-size: 21px;
-  background: var(--grad-tile);
-  border: 1px solid rgba(var(--accent-rgb), .28);
-  box-shadow: 0 8px 20px rgba(var(--accent-rgb), .18), inset 0 1px 0 rgba(var(--tint-rgb), .1);
-}
-
-.brand-title { font-size: 16px; font-weight: 700; letter-spacing: -.2px; }
-.brand-sub { font-size: 11.5px; line-height: 1.25; color: var(--muted); margin-top: 1px; }
-
-.topbar-right {
-  flex: 0 0 auto;
+.account-meta {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 5px;
+  align-items: flex-start;
+  gap: 2px;
 }
-.made-by {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: .1px;
-  line-height: 1.1;
-  color: var(--muted);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: opacity .14s, color .14s;
-  -webkit-tap-highlight-color: transparent;
-}
-.made-by span { color: var(--accent); font-weight: 800; }
-.made-by:hover { color: var(--text-soft); }
-.made-by:hover span { text-decoration: underline; text-underline-offset: 2px; }
-.made-by:active { opacity: .65; }
 
-.badge {
+.account-name {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
   font-size: 11px;
   font-weight: 650;
-  color: var(--accent-ink);
-  background: rgba(var(--accent-rgb), .14);
-  border: 1px solid rgba(var(--accent-rgb), .3);
-  padding: 5px 9px;
-  border-radius: 999px;
+  color: var(--text-soft);
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(var(--accent-rgb), .14);
+  cursor: pointer;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
 }
-.badge:empty { display: none; }
+.account-name.muted { color: var(--muted); font-weight: 600; }
+.account-name:active { opacity: .65; }
+
+.account-fam {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 4px 4px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--accent-2-rgb), .3);
+  background: linear-gradient(135deg, rgba(var(--accent-2-rgb), .22), rgba(var(--accent-rgb), .14));
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background .16s, transform .14s;
+}
+.account-fam:active { transform: scale(.97); }
+.account-fam-label {
+  font-size: 8px;
+  font-weight: 650;
+  letter-spacing: .1px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.account-fam-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+}
+.account-fam-name {
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 58px;
+}
+.account-fam .sync-dot { width: 6px; height: 6px; flex: 0 0 6px; }
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+  flex: 0 0 auto;
+}
 
 /* ---------- контент ---------- */
 
@@ -1565,20 +1603,17 @@ select.field {
 /* ---------- раздел «Моё | Семья» ---------- */
 
 .spacebar {
-  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 16px 9px;
-  min-height: 40px;
+  justify-content: center;
+  min-width: 0;
 }
 
 .space-toggle {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
+  padding: 2px;
   border-radius: 999px;
   background: rgba(var(--tint-rgb), .04);
   border: 1px solid var(--line);
@@ -1588,21 +1623,21 @@ select.field {
 .space-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 650;
   letter-spacing: -.1px;
-  padding: 7px 12px 7px 10px;
+  padding: 6px 8px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
   line-height: 1;
   transition: background .16s, color .16s, box-shadow .16s;
 }
-.space-btn svg { width: 15px; height: 15px; display: block; flex: 0 0 15px; }
+.space-btn svg { width: 14px; height: 14px; display: block; flex: 0 0 14px; }
 .space-btn:active { transform: scale(.97); }
 .space-btn.active {
   color: var(--on-accent);
@@ -1613,15 +1648,6 @@ select.field {
   color: var(--family-on);
   background: var(--grad-family);
   box-shadow: 0 4px 14px rgba(var(--accent-2-rgb), .3), inset 0 1px 0 rgba(255, 255, 255, .16);
-}
-
-.space-right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-  margin-left: auto;
 }
 
 .theme-btn {
@@ -1769,33 +1795,6 @@ select.field {
   font-size: 12.5px;
   line-height: 1.45;
 }
-
-.fam-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 7px 8px 7px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(var(--accent-2-rgb), .3);
-  background: linear-gradient(135deg, rgba(var(--accent-2-rgb), .22), rgba(var(--accent-rgb), .14));
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1;
-  cursor: pointer;
-  transition: background .16s, transform .14s;
-}
-.fam-chip:active { transform: scale(.97); background: rgba(var(--accent-2-rgb), .18); }
-.fam-chip-name {
-  min-width: 0;
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fam-chip-more { color: var(--muted); font-size: 15px; line-height: 1; margin-top: -1px; }
-.space-hint { font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
 
 .sync-dot {
   width: 7px;
@@ -2020,16 +2019,14 @@ select.field {
 .recipe-actions .btn svg { width: 17px; height: 17px; }
 
 @media (max-width: 380px) {
-  .topbar { gap: 8px; padding-left: 14px; padding-right: 14px; }
-  .brand-sub { font-size: 10.5px; }
-  .made-by { font-size: 10.5px; }
-  .tab[data-tab="mine"] { font-size: 9px; }
-  .space-btn { padding: 6px 8px; font-size: 11.5px; gap: 4px; }
-  .space-btn svg { width: 14px; height: 14px; flex-basis: 14px; }
-  .space-right { gap: 5px; }
-  .fam-chip { padding: 7px 6px 7px 9px; gap: 4px; }
-  .fam-chip-name { max-width: 46px; }
+  .topbar { padding-left: 10px; padding-right: 10px; gap: 4px; }
+  .topbar-left { gap: 5px; }
   .account-btn, .theme-btn { flex-basis: 32px; width: 32px; height: 32px; }
+  .account-fam { padding: 3px 6px 4px; }
+  .account-fam-name { max-width: 54px; }
+  .space-btn { padding: 6px 8px; font-size: 11px; gap: 0; }
+  .space-btn svg { display: none; }
+  .tab[data-tab="mine"] { font-size: 9px; }
   .fam-code { font-size: 30px; }
 }
 
@@ -2043,10 +2040,9 @@ select.field {
   html .app {
     display: grid;
     grid-template-columns: 268px minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas:
-      "top main"
-      "space main"
+      "top top"
       "nav main";
     width: 100%;
     max-width: 1280px;
@@ -2074,51 +2070,29 @@ select.field {
 
   html .app > .topbar {
     grid-area: top;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-    padding: 24px 20px 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+    padding: 16px 24px 14px;
     position: relative;
     z-index: 1;
+    border-bottom: 1px solid var(--line-soft);
   }
-  html .app > .topbar .brand { flex: none; }
-  html .app > .topbar .logo { width: 46px; height: 46px; flex-basis: 46px; border-radius: 15px; font-size: 23px; }
-  html .app > .topbar .brand-title { font-size: 17px; }
-  html .app > .topbar .brand-sub { font-size: 11.5px; }
-  html .app > .topbar .topbar-right {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    gap: 8px;
-  }
-  html .app > .topbar .made-by { font-size: 10.5px; }
-  html .app > .topbar .badge { font-size: 10.5px; padding: 4px 8px; }
-
-  html .app > .spacebar {
-    grid-area: space;
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 8px;
-    padding: 4px 18px 14px;
-    min-height: 0;
-    position: relative;
-    z-index: 1;
-  }
-  html .app > .spacebar .space-toggle { display: flex; flex: 1 1 132px; min-width: 0; width: auto; border-radius: 15px; padding: 3px; gap: 2px; }
-  html .app > .spacebar .space-btn { flex: 1 1 0; min-width: 0; justify-content: center; padding: 8px 6px; font-size: 12.5px; gap: 4px; border-radius: 12px; }
-  html .app > .spacebar .space-btn svg { width: 15px; height: 15px; flex-basis: 15px; }
-  html .app > .spacebar .space-right { margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 5px; max-width: 100%; }
-  html .app > .spacebar .fam-chip { flex: 1 1 auto; min-width: 0; max-width: 100%; }
-  html .app > .spacebar .fam-chip-name { max-width: 96px; }
-  html .app > .spacebar .account-btn,
-  html .app > .spacebar .theme-btn { flex: 0 0 34px; width: 34px; height: 34px; }
-  html .app > .spacebar .account-btn svg,
-  html .app > .spacebar .theme-btn svg { width: 17px; height: 17px; }
+  html .app > .topbar .topbar-left { gap: 10px; }
+  html .app > .topbar .account-btn,
+  html .app > .topbar .theme-btn { flex: 0 0 38px; width: 38px; height: 38px; }
+  html .app > .topbar .account-btn svg,
+  html .app > .topbar .theme-btn svg { width: 19px; height: 19px; }
+  html .app > .topbar .account-name { font-size: 13px; }
+  html .app > .topbar .account-fam { padding: 4px 9px 5px; border-radius: 14px; }
+  html .app > .topbar .account-fam-label { font-size: 9.5px; }
+  html .app > .topbar .account-fam-name { font-size: 13px; max-width: 150px; }
+  html .app > .topbar .account-fam-row { gap: 5px; }
+  html .app > .topbar .spacebar { padding: 0; justify-content: center; }
+  html .app > .topbar .space-toggle { min-width: 172px; border-radius: 15px; padding: 3px; gap: 2px; }
+  html .app > .topbar .space-btn { flex: 1 1 0; justify-content: center; padding: 8px 10px; font-size: 13px; gap: 5px; border-radius: 12px; }
+  html .app > .topbar .space-btn svg { width: 15px; height: 15px; flex-basis: 15px; }
 
   html .app > .tabbar {
     grid-area: nav;
@@ -2131,7 +2105,7 @@ select.field {
     background: transparent;
     backdrop-filter: none;
     border: 0;
-    border-top: 1px dashed var(--line);
+    border-top: 0;
     border-radius: 0;
     transform: none;
     box-shadow: none;
