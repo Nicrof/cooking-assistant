@@ -162,6 +162,8 @@ const DEFAULTS = {
   products: [],
   excluded: [],
   plan: [],
+  planKey: '',
+  planWeeks: {},
   favorites: [],
   dislikes: [],
   checked: {},
@@ -189,6 +191,97 @@ function normalizePlan(p) {
       dinner: planSlotArray(d && d.dinner)
     };
   });
+}
+
+/* ---------- история меню по неделям ---------- */
+
+const WEEK_MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+/* Ключ недели — дата понедельника: '2026-12-14' */
+function weekKeyOfDate(d) {
+  const dt = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diff = (dt.getDay() + 6) % 7;
+  dt.setDate(dt.getDate() - diff);
+  return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+}
+
+function currentWeekKey() { return weekKeyOfDate(new Date()); }
+
+function weekKeyToDate(key) {
+  const m = String(key || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function weekLabel(key) {
+  const mon = weekKeyToDate(key);
+  if (!mon) return '';
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  const now = new Date();
+  let s;
+  if (mon.getMonth() === sun.getMonth()) {
+    s = mon.getDate() + '–' + sun.getDate() + ' ' + WEEK_MONTHS[sun.getMonth()];
+  } else {
+    s = mon.getDate() + ' ' + WEEK_MONTHS[mon.getMonth()] + ' – ' + sun.getDate() + ' ' + WEEK_MONTHS[sun.getMonth()];
+  }
+  if (sun.getFullYear() !== now.getFullYear()) s += ' ' + sun.getFullYear();
+  return s;
+}
+
+function planDishCount(plan) {
+  if (!Array.isArray(plan)) return 0;
+  let n = 0;
+  plan.forEach(function (d) {
+    if (!d) return;
+    n += planSlotArray(d.breakfast).length + planSlotArray(d.lunch).length + planSlotArray(d.dinner).length;
+  });
+  return n;
+}
+
+/* Оставляем недели не старше полугода (6 календарных месяцев от текущей недели) */
+function prunePlanWeeks(weeks, curKey) {
+  const out = {};
+  const cur = weekKeyToDate(curKey || currentWeekKey());
+  if (!cur) return out;
+  const cutoff = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate());
+  cutoff.setMonth(cutoff.getMonth() - 6);
+  if (!weeks || typeof weeks !== 'object') return out;
+  Object.keys(weeks).forEach(function (k) {
+    const d = weekKeyToDate(k);
+    if (!d) return;
+    if (d < cutoff) return;
+    if (k >= (curKey || currentWeekKey())) return;
+    const pl = normalizePlan(weeks[k]);
+    if (planDishCount(pl)) out[k] = pl;
+  });
+  return out;
+}
+
+/* Если наступила новая неделя — сохраняем прошлую в историю и начинаем чистую */
+function ensurePlanWeek(st) {
+  st = st || (typeof state !== 'undefined' ? state : null);
+  if (!st) return false;
+  const cur = currentWeekKey();
+  if (!st.planKey) st.planKey = cur;
+  let changed = false;
+  if (st.planKey !== cur) {
+    if (st.planKey < cur && planDishCount(st.plan)) {
+      st.planWeeks = Object.assign({}, st.planWeeks || {});
+      st.planWeeks[st.planKey] = normalizePlan(st.plan);
+    }
+    st.plan = emptyPlan();
+    st.planKey = cur;
+    changed = true;
+  }
+  const pruned = prunePlanWeeks(st.planWeeks, cur);
+  if (JSON.stringify(pruned) !== JSON.stringify(st.planWeeks || {})) {
+    st.planWeeks = pruned;
+    changed = true;
+  }
+  return changed;
 }
 
 function okAIRecord(r) {
@@ -360,6 +453,9 @@ function sanitizeState(s) {
   if (!s || typeof s !== 'object') s = {};
   const out = Object.assign(freshState(), s);
   out.plan = normalizePlan(s.plan);
+  out.planKey = (typeof s.planKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.planKey)) ? s.planKey : currentWeekKey();
+  out.planWeeks = prunePlanWeeks(s.planWeeks, currentWeekKey());
+  ensurePlanWeek(out);
   ['products', 'excluded', 'favorites', 'dislikes'].forEach(function (k) {
     if (!Array.isArray(out[k])) out[k] = [];
   });
@@ -405,11 +501,11 @@ const SPACE_KEY = 'recipeApp.space.v1';
 const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
-const SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'shopExtra', 'shopBought'];
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'planKey', 'planWeeks', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'shopExtra', 'shopBought'];
 /* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
 const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
 const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
-const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'favorites', 'shopExtra', 'shopBought'];
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'planKey', 'planWeeks', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'favorites', 'shopExtra', 'shopBought'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -426,6 +522,7 @@ let lastTab = null;
 let openId = null;
 let openTarget = null;
 let picker = null;
+let planViewWeek = 'current';
 let modalSeq = 0;
 let myRecipeSearch = '';
 let aiAbort = null;
@@ -503,6 +600,7 @@ let famDraft = { name: '', member: '', code: pendingInvite || '', member2: '' };
 
 function save() {
   try {
+    ensurePlanWeek(state);
     if (space === 'family' && fam) {
       fam.state = state;
       markFamilyDirty();
@@ -1536,6 +1634,10 @@ async function sbErrFrom(res, fallback) {
 function applyRemoteKey(k, v, st) {
   st = st || state;
   if (k === 'plan') st.plan = normalizePlan(v);
+  else if (k === 'planKey') { if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) st.planKey = v; }
+  else if (k === 'planWeeks') {
+    st.planWeeks = prunePlanWeeks(Object.assign({}, st.planWeeks || {}, prunePlanWeeks(v, currentWeekKey())), currentWeekKey());
+  }
   else if (k === 'aiRecipes') st.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
   else if (k === 'myRecipes') mergeMyRecipesInto(st, v, []);
   else if (k === 'myRecipesRemoved') mergeMyRecipesInto(st, [], v);
@@ -1805,6 +1907,10 @@ function markUserDirty() {
 
 function applyPersonalKey(k, v) {
   if (k === 'plan') myState.plan = normalizePlan(v);
+  else if (k === 'planKey') { if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) myState.planKey = v; }
+  else if (k === 'planWeeks') {
+    myState.planWeeks = prunePlanWeeks(Object.assign({}, myState.planWeeks || {}, prunePlanWeeks(v, currentWeekKey())), currentWeekKey());
+  }
   else if (k === 'aiRecipes') myState.aiRecipes = Array.isArray(v) ? v.filter(okAIRecord) : [];
   else if (k === 'myRecipes') mergeMyRecipesInto(myState, v, []);
   else if (k === 'myRecipesRemoved') mergeMyRecipesInto(myState, [], v);
@@ -3610,9 +3716,65 @@ function viewProducts() {
   return html;
 }
 
+function planWeekTabsHtml(selected) {
+  const cur = state.planKey || currentWeekKey();
+  const past = Object.keys(state.planWeeks || {})
+    .filter(function (k) { return k < cur && planDishCount(state.planWeeks[k]) > 0; })
+    .sort();
+  const items = past.map(function (k) { return { key: k, label: weekLabel(k) }; });
+  items.push({ key: 'current', label: weekLabel(cur), current: true });
+  return '<div class="week-tabs" role="tablist" aria-label="Недели меню">' + items.map(function (w) {
+    const on = selected === w.key;
+    return '<button class="chip week-chip' + (on ? ' on' : '') + (w.current ? ' week-current' : '') + '" data-action="planWeek" data-week="' + esc(w.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+      esc(w.label) + (w.current ? '<span class="cat-n">сейчас</span>' : '') + '</button>';
+  }).join('') + '</div>';
+}
+
+function viewPlanHistory(key) {
+  const plan = normalizePlan(state.planWeeks[key]);
+  const filled = planDishCount(plan);
+  const totalSlots = DAYS * MEAL_SLOTS.length;
+  let html = '<div class="banner week-history-banner">' +
+    '<div class="banner-top"><div><div class="banner-kicker">История меню</div>' +
+    '<div class="banner-title">' + esc(weekLabel(key)) + '</div>' +
+    '<div class="banner-sub">Выбрано ' + filled + ' из ' + totalSlots + ' приёмов пищи</div></div>' +
+    '<div class="ring"><b>' + filled + '</b><span>/ ' + totalSlots + '</span></div></div>' +
+    '<div class="bar"><i style="width:' + Math.min(100, filled / totalSlots * 100) + '%"></i></div>' +
+    '<div class="banner-note">Так выглядело ваше меню на этой неделе. Прошлые недели доступны только для просмотра — нажмите на блюдо, чтобы открыть рецепт.</div></div>';
+  html += '<div class="days days-history">';
+  plan.forEach(function (day, i) {
+    html += '<div class="day"><div class="day-label">' + esc(dayName(i)) + '</div>';
+    MEAL_SLOTS.forEach(function (m) {
+      const ids = sortIdsByCourse(planSlotArray(day && day[m.key]));
+      html += '<div class="meal-label">' + m.label + (ids.length > 1 ? '<span class="meal-count">' + ids.length + '</span>' : '') + '</div>';
+      if (!ids.length) {
+        html += '<div class="meal-empty">не выбрано</div>';
+        return;
+      }
+      let cards = '';
+      ids.forEach(function (id) {
+        const r = byId(id);
+        if (!r) return;
+        cards += dishCard(r, {});
+      });
+      html += cards ? '<div class="meal-dishes">' + cards + '</div>' : '<div class="meal-empty">не выбрано</div>';
+    });
+    html += '</div>';
+  });
+  html += '</div>';
+  return html;
+}
+
 function viewPlan() {
+  const cur = state.planKey || currentWeekKey();
+  let selected = planViewWeek || 'current';
+  if (selected !== 'current' && (!state.planWeeks[selected] || !planDishCount(state.planWeeks[selected]))) selected = 'current';
+  planViewWeek = selected;
+  const tabsHtml = planWeekTabsHtml(selected);
+  if (selected !== 'current') return tabsHtml + viewPlanHistory(selected);
+
   if (!state.products.length) {
-    return emptyState('🧺', 'Пока пусто', 'Добавьте продукты, и мы покажем, какие блюда можно приготовить.', 'products', 'Добавить продукты');
+    return tabsHtml + emptyState('🧺', 'Пока пусто', 'Добавьте продукты, и мы покажем, какие блюда можно приготовить.', 'products', 'Добавить продукты');
   }
 
   const filled = filledCount();
@@ -3625,7 +3787,7 @@ function viewPlan() {
   else if (possible < DAYS) note = 'Продуктов хватает на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') + '. Остальные блюда можно выбрать с докупкой — они попадут в «Покупки».';
   else note = 'Нажмите на «Завтрак», «Обед» или «Ужин» и выберите блюдо — в один приём можно добавить несколько, например суп, основное и салат.';
 
-  let html = '<div class="banner">' +
+  let html = tabsHtml + '<div class="banner">' +
     '<div class="banner-top"><div><div class="banner-kicker">Меню на неделю</div>' +
     '<div class="banner-title">' + (possible ? 'Хватит на ' + possible + ' ' + plural(possible, 'день', 'дня', 'дней') : 'Пока не из чего собрать') + '</div>' +
     '<div class="banner-sub">Выбрано ' + filled + ' из ' + totalSlots + ' приёмов пищи</div></div>' +
@@ -4667,14 +4829,23 @@ function renderHeader() {
 function render() {
   if (acState) acClose();
   renderSpaceBar();
+  const appEl = document.querySelector('.app');
+  if (appEl) appEl.classList.toggle('no-topbar', activeTab === 'plan');
   if (space === 'family' && !(fam && fam.info)) {
+    if (appEl) appEl.classList.remove('no-topbar');
     renderFamilyOnboarding();
     return;
+  }
+  if (activeTab !== 'plan') planViewWeek = 'current';
+  if (ensurePlanWeek(state)) {
+    planViewWeek = 'current';
+    save();
   }
   const screen = $('#screen');
   if (TABS.every(function (t) { return t.id !== activeTab; })) {
     activeTab = space === 'family' ? 'plan' : 'products';
   }
+  if (appEl) appEl.classList.toggle('no-topbar', activeTab === 'plan');
   let html = '';
 
   if (activeTab === 'products') html = viewProducts();
@@ -4686,6 +4857,12 @@ function render() {
 
   screen.innerHTML = html;
   if (lastTab !== activeTab) { screen.scrollTop = 0; lastTab = activeTab; }
+  if (activeTab === 'plan') {
+    const onWeek = screen.querySelector('.week-chip.on');
+    if (onWeek && onWeek.parentNode) {
+      onWeek.parentNode.scrollLeft = Math.max(0, onWeek.offsetLeft - 16);
+    }
+  }
   renderTabs();
   renderHeader();
 }
@@ -4699,6 +4876,12 @@ document.addEventListener('click', function (e) {
 
   if (a === 'tab') {
     setTab(el.dataset.tab);
+  } else if (a === 'planWeek') {
+    const w = el.dataset.week || 'current';
+    planViewWeek = (w === 'current' || (state.planWeeks && state.planWeeks[w])) ? w : 'current';
+    render();
+    const sc = $('#screen');
+    if (sc) sc.scrollTop = 0;
   } else if (a === 'openMenu') {
     setTab('plan');
   } else if (a === 'addProduct') {
