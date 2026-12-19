@@ -5216,6 +5216,8 @@ if (window.visualViewport) {
    Базовые рецепты лежат в data.js, остальные — в recipes/pack-XX.js.
    Телефон сначала показывает приложение, а пачки догружаются в фоне. */
 const RECIPE_PACKS = [
+  /* топ-100 с Gastronom.ru — в первую очередь */
+  'recipes/pack-13.js',
   'recipes/pack-01.js',
   'recipes/pack-02.js',
   'recipes/pack-03.js',
@@ -5227,8 +5229,7 @@ const RECIPE_PACKS = [
   'recipes/pack-09.js',
   'recipes/pack-10.js',
   'recipes/pack-11.js',
-  'recipes/pack-12.js',
-  'recipes/pack-13.js'
+  'recipes/pack-12.js'
 ];
 let recipePacksLeft = RECIPE_PACKS.length;
 let recipePacksLoading = false;
