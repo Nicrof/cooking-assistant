@@ -122,6 +122,10 @@ body {
 
 button { font-family: inherit; }
 
+/* iOS Safari: убираем системную прямоугольную подсветку нажатия у всех элементов
+   (на кнопках, которые перерисовываются после тапа, она могла «залипать» прямоугольником) */
+*, *::before, *::after { -webkit-tap-highlight-color: transparent; }
+
 /* ---------- корпус приложения ---------- */
 
 /* В обычном браузере — обычная раскладка на высоту видимой области (dvh):
@@ -428,9 +432,16 @@ html.pwa .app {
   font-size: 13.5px;
   line-height: 1;
   cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: .15s;
 }
 .chip:active { transform: scale(.96); }
+.chip:focus { outline: none; }
+.chip:focus-visible { outline: 2px solid rgba(var(--accent-rgb), .5); outline-offset: 2px; }
 
 .chip.on {
   background: rgba(var(--accent-rgb), .12);
@@ -1253,7 +1264,7 @@ html.pwa .app {
   background: var(--grad-accent);
   border-color: transparent;
   padding-right: 12px;
-  box-shadow: 0 6px 16px rgba(var(--accent-rgb), .26), inset 0 1px 0 rgba(255, 255, 255, .22);
+  box-shadow: none;
 }
 .cat-n {
   font-size: 10.5px;
