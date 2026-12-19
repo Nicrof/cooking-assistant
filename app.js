@@ -3483,18 +3483,8 @@ function viewProducts() {
     '<p>Добавьте продукты из холодильника и шкафа — а потом выберете блюда в меню: завтрак, обед и ужин каждый день.</p></section>';
 
   html += '<form class="add-row" id="addForm" autocomplete="off">' +
-    '<input id="prodInput" list="prodList" placeholder="Например, курица" />' +
+    '<input id="prodInput" data-ac="products" placeholder="Например, курица" aria-autocomplete="list" aria-expanded="false" />' +
     '<button class="add-btn" type="submit" aria-label="Добавить">' + plusIcon('add-plus-ico') + '</button></form>';
-  const ingOptions = [];
-  const ingSeen = {};
-  Object.keys(ING_CAT).concat(myRecipeIngredients()).forEach(function (n) {
-    const c = canon(n);
-    if (!c || ingSeen[c] || isStaple(n)) return;
-    ingSeen[c] = 1;
-    ingOptions.push(n);
-  });
-  html += '<datalist id="prodList">' + ingOptions
-    .map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>';
 
   if (quick.length) {
     html += '<div class="section"><div class="section-head"><span>Быстро добавить</span></div><div class="chips">' +
@@ -3529,7 +3519,7 @@ function viewProducts() {
   html += '<div class="section"><div class="section-head"><span>Исключить продукты</span></div>' +
     '<p class="section-note">Аллергия или просто не любите — блюда с этими продуктами не предложим.</p>' +
     '<form class="add-row small" id="excForm" autocomplete="off">' +
-    '<input id="excInput" list="prodList" placeholder="Что исключить?" />' +
+    '<input id="excInput" data-ac="products" placeholder="Что исключить?" aria-autocomplete="list" aria-expanded="false" />' +
     '<button class="add-btn" type="submit" aria-label="Исключить">' + plusIcon('add-plus-ico') + '</button></form>';
   if (state.excluded.length) {
     html += '<div class="chips">' + state.excluded.map(function (p) {
@@ -3655,7 +3645,7 @@ function viewShop() {
     '</p></section>';
 
   html += '<form class="add-row small shop-add" id="shopForm" autocomplete="off">' +
-    '<input id="shopInput" maxlength="60" placeholder="Что купить? Например, хлеб" />' +
+    '<input id="shopInput" maxlength="60" data-ac="products" placeholder="Что купить? Например, хлеб" aria-autocomplete="list" aria-expanded="false" />' +
     '<button class="add-btn" type="submit" aria-label="Добавить в список покупок">' + plusIcon('add-plus-ico') + '</button></form>';
 
   if (!items.length) {
@@ -3770,7 +3760,7 @@ function renderMyRecipesList() {
 
 function ingRowHtml(n, q) {
   return '<div class="ing-row">' +
-    '<input class="field ing-n" type="text" maxlength="60" autocomplete="off" list="recProdList" placeholder="Ингредиент" value="' + esc(n || '') + '" />' +
+    '<input class="field ing-n" type="text" maxlength="60" autocomplete="off" data-ac="products" aria-autocomplete="list" aria-expanded="false" placeholder="Ингредиент" value="' + esc(n || '') + '" />' +
     '<input class="field ing-q" type="text" maxlength="30" autocomplete="off" placeholder="Кол-во" value="' + esc(q || '') + '" />' +
     '<button type="button" class="ing-del" data-action="removeIngRow" aria-label="Убрать ингредиент" title="Убрать">' + recipeCrossIcon() + '</button>' +
     '</div>';
@@ -3794,15 +3784,6 @@ function openRecipeForm(editId) {
   const chipsHtml = catChips.map(function (c) {
     return '<button type="button" class="chip cat-chip rec-cat-chip' + (curCat === c.id ? ' on' : '') + '" data-action="recCat" data-cat="' + esc(c.id) + '">' + esc(c.label) + '</button>';
   }).join('') + '<button type="button" class="chip cat-chip rec-cat-chip" data-action="recCat" data-cat="__custom">+ Своя категория</button>';
-
-  const ingOptions = [];
-  const ingSeen = {};
-  Object.keys(ING_CAT).concat(myRecipeIngredients()).forEach(function (n) {
-    const c = canon(n);
-    if (!c || ingSeen[c] || isStaple(n)) return;
-    ingSeen[c] = 1;
-    ingOptions.push(n);
-  });
 
   const ingRowsHtml = editing && editing.ing && editing.ing.length
     ? editing.ing.map(function (i) { return ingRowHtml(i.n, i.q); }).join('')
@@ -3832,7 +3813,6 @@ function openRecipeForm(editId) {
         '<label class="field-label">Ингредиенты</label>' +
         '<div id="recIngRows">' + ingRowsHtml + '</div>' +
         '<button type="button" class="btn btn-sm recipe-add-ing" data-action="addIngRow">' + plusIcon('add-plus-ico') + ' Добавить ингредиент</button>' +
-        '<datalist id="recProdList">' + ingOptions.map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>' +
         '<p class="ai-hint">Пишите продукты так, как они называются у вас на кухне («картофель», «курица», «сыр»): тогда они появятся в «Продуктах», а рецепт будет предлагаться, когда всё есть.</p>' +
 
         '<label class="field-label" for="recSteps">Способ приготовления</label>' +
@@ -4438,6 +4418,7 @@ function renderHeader() {
 }
 
 function render() {
+  if (acState) acClose();
   renderSpaceBar();
   if (space === 'family' && !(fam && fam.info)) {
     renderFamilyOnboarding();
@@ -4667,11 +4648,272 @@ document.addEventListener('submit', function (e) {
 });
 
 document.addEventListener('keydown', function (e) {
+  if (acKeydown(e)) return;
   if (e.key === 'Escape') {
     if (openId || !$('#modal').hidden) closeModal();
     else if (picker) closePicker();
   }
 });
+
+/* ---------- подсказки при вводе продуктов ----------
+   Свой список вместо <datalist>: он одинаково работает в Chrome, Safari и на iPhone,
+   открывается под полем и показывает подходящие продукты по мере ввода. */
+
+let acState = null;
+
+function acProductPool() {
+  const seen = {};
+  const out = [];
+  Object.keys(ING_CAT).concat(myRecipeIngredients()).forEach(function (n) {
+    const c = canon(n);
+    if (!c || seen[c] || isStaple(n)) return;
+    seen[c] = 1;
+    out.push(n);
+  });
+  return out;
+}
+
+function acMatches(pool, query) {
+  const q = norm(query);
+  if (!q) return [];
+  const starts = [];
+  const contains = [];
+  pool.forEach(function (n) {
+    const nn = norm(n);
+    if (nn.indexOf(q) === 0) starts.push(n);
+    else if (nn.indexOf(q) !== -1) contains.push(n);
+  });
+  return starts.concat(contains).slice(0, 7);
+}
+
+function acPop() {
+  let pop = document.getElementById('acPop');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'acPop';
+    pop.className = 'ac-pop';
+    pop.setAttribute('role', 'listbox');
+    pop.hidden = true;
+    document.body.appendChild(pop);
+  }
+  return pop;
+}
+
+function acPosition() {
+  if (!acState) return;
+  const input = acState.input;
+  const pop = acPop();
+  if (!input || !input.isConnected) { acClose(); return; }
+  const r = input.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const vTop = vv ? vv.offsetTop : 0;
+  const vBottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight;
+  const vLeft = vv ? vv.offsetLeft : 0;
+  const vRight = vv ? (vv.offsetLeft + vv.width) : window.innerWidth;
+  const edge = 8;
+  const gap = 6;
+  if (r.bottom < vTop + 2 || r.top > vBottom - 2) { acClose(); return; }
+  const width = Math.min(Math.max(Math.round(r.width), 190), 460);
+  pop.style.width = width + 'px';
+  pop.style.left = Math.round(Math.max(vLeft + edge, Math.min(r.left, vRight - width - edge))) + 'px';
+  const natural = pop.scrollHeight;
+  const below = vBottom - r.bottom - gap - edge;
+  const above = r.top - vTop - gap - edge;
+  let maxH;
+  let top;
+  if (below >= Math.min(natural, 150) || below >= above) {
+    maxH = Math.min(300, below);
+    top = r.bottom + gap;
+  } else {
+    maxH = Math.min(300, above);
+    top = r.top - gap - Math.min(natural, maxH);
+  }
+  pop.style.maxHeight = Math.round(Math.max(84, maxH)) + 'px';
+  pop.style.top = Math.round(Math.max(vTop + edge, top)) + 'px';
+}
+
+function acOpen(input) {
+  const q = String(input.value || '').trim();
+  if (!q) { acClose(); return; }
+  const matches = acMatches(acProductPool(), q);
+  if (!matches.length) { acClose(); return; }
+  const pop = acPop();
+  acState = { input: input, items: matches, index: -1 };
+  pop.innerHTML = matches.map(function (n, i) {
+    return '<button type="button" class="ac-item" role="option" data-ac-index="' + i + '">' +
+      '<span class="ac-name">' + esc(n) + '</span>' +
+      '<span class="ac-cat">' + esc(catOf(n)) + '</span>' +
+      '</button>';
+  }).join('');
+  pop.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  input.setAttribute('aria-controls', 'acPop');
+  acPosition();
+}
+
+function acClose() {
+  const pop = document.getElementById('acPop');
+  if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  if (acState && acState.input) {
+    acState.input.setAttribute('aria-expanded', 'false');
+    acState.input.removeAttribute('aria-controls');
+  }
+  acState = null;
+}
+
+function acHighlight() {
+  if (!acState) return;
+  const pop = acPop();
+  const items = pop.querySelectorAll('.ac-item');
+  items.forEach(function (el, i) {
+    const on = i === acState.index;
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const active = items[acState.index];
+  if (active) {
+    const top = active.offsetTop;
+    const bottom = top + active.offsetHeight;
+    if (top < pop.scrollTop) pop.scrollTop = top;
+    else if (bottom > pop.scrollTop + pop.clientHeight) pop.scrollTop = bottom - pop.clientHeight;
+  }
+}
+
+function acFocusInput(sel) {
+  const el = $(sel);
+  if (!el) return;
+  try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+}
+
+function acChoose(i) {
+  if (!acState) return;
+  const input = acState.input;
+  const name = acState.items[i];
+  if (!name) return;
+  acClose();
+  input.value = name;
+  if (input.id === 'prodInput') {
+    addProduct(name);
+    acFocusInput('#prodInput');
+  } else if (input.id === 'excInput') {
+    addExcluded(name);
+    acFocusInput('#excInput');
+  } else if (input.id === 'shopInput') {
+    addShopExtra(name);
+    acFocusInput('#shopInput');
+  } else {
+    const row = input.closest('.ing-row');
+    const qty = row ? row.querySelector('.ing-q') : null;
+    if (qty) qty.focus();
+  }
+}
+
+function acKeydown(e) {
+  if (!acState || e.target !== acState.input) return false;
+  const count = acState.items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    acState.index = e.key === 'ArrowDown'
+      ? (acState.index + 1) % count
+      : (acState.index - 1 + count) % count;
+    acHighlight();
+    return true;
+  }
+  if (e.key === 'Enter' && acState.index >= 0) {
+    e.preventDefault();
+    acChoose(acState.index);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    acClose();
+    return true;
+  }
+  return false;
+}
+
+document.addEventListener('focusin', function (e) {
+  const input = e.target;
+  if (!input || !input.matches || !input.matches('[data-ac]')) return;
+  if (String(input.value || '').trim()) acOpen(input);
+});
+
+document.addEventListener('input', function (e) {
+  const input = e.target;
+  if (!input || !input.matches || !input.matches('[data-ac]')) return;
+  acOpen(input);
+});
+
+document.addEventListener('focusout', function (e) {
+  if (!acState || e.target !== acState.input) return;
+  const wait = acTouch ? 400 : 140;
+  setTimeout(function () {
+    if (!acState || acState.input !== e.target) return;
+    if (acTouch) return;
+    const active = document.activeElement;
+    if (active === acState.input || acPop().contains(active)) return;
+    acClose();
+  }, wait);
+});
+
+/* Нажатие пальцем: выбор делаем не в момент касания, а при отпускании без сдвига —
+   так список можно прокрутить пальцем, не выбрав случайный продукт. */
+let acTouch = null;
+
+document.addEventListener('pointerdown', function (e) {
+  if (!acState) return;
+  const t = e.target;
+  if (t === acState.input) return;
+  const pop = acPop();
+  if (pop.contains(t)) {
+    const item = t.closest ? t.closest('.ac-item') : null;
+    if (item) {
+      const idx = Number(item.getAttribute('data-ac-index'));
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        acTouch = { id: e.pointerId, x: e.clientX, y: e.clientY, idx: idx, item: item };
+        return;
+      }
+      e.preventDefault();
+      acChoose(idx);
+    }
+    return;
+  }
+  acClose();
+}, true);
+
+document.addEventListener('pointermove', function (e) {
+  if (!acTouch || e.pointerId !== acTouch.id) return;
+  if (Math.abs(e.clientX - acTouch.x) > 10 || Math.abs(e.clientY - acTouch.y) > 10) acTouch = null;
+}, true);
+
+document.addEventListener('pointercancel', function () { acTouch = null; }, true);
+
+document.addEventListener('pointerup', function (e) {
+  if (!acTouch || e.pointerId !== acTouch.id) { acTouch = null; return; }
+  const t = acTouch;
+  acTouch = null;
+  if (!acState) return;
+  if (Math.abs(e.clientX - t.x) > 10 || Math.abs(e.clientY - t.y) > 10) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const item = el && el.closest ? el.closest('.ac-item') : null;
+  if (item && item === t.item) acChoose(t.idx);
+}, true);
+
+/* Запасной путь для браузеров без Pointer Events */
+document.addEventListener('click', function (e) {
+  if (!acState) return;
+  const item = e.target && e.target.closest ? e.target.closest('.ac-item') : null;
+  if (!item) return;
+  e.preventDefault();
+  acChoose(Number(item.getAttribute('data-ac-index')));
+}, true);
+
+window.addEventListener('scroll', function () { if (acState) acPosition(); }, true);
+window.addEventListener('resize', function () { if (acState) acPosition(); });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', function () { if (acState) acPosition(); });
+  window.visualViewport.addEventListener('scroll', function () { if (acState) acPosition(); });
+}
 
 /* ---------- мобильные жесты ----------
    Не даём странице «вилять» влево-вправо при свайпе за край (кроме горизонтальных

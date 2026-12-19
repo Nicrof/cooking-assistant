@@ -297,6 +297,78 @@ html.pwa .app {
 .add-row.small .add-btn { flex-basis: 46px; width: 46px; height: 46px; }
 .add-row.small .add-btn svg { width: 21px; height: 21px; }
 
+/* ---------- подсказки при вводе продукта ---------- */
+
+.ac-pop {
+  position: fixed;
+  z-index: 90;
+  width: 260px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid rgba(var(--accent-rgb), .22);
+  background: var(--surface);
+  box-shadow: 0 18px 44px rgba(var(--shadow-rgb), .28), inset 0 1px 0 rgba(var(--tint-rgb), .06);
+  animation: acIn .14s ease-out;
+}
+.ac-pop[hidden] { display: none; }
+.ac-pop::-webkit-scrollbar { display: none; width: 0; height: 0; }
+@keyframes acIn {
+  from { opacity: 0; transform: translateY(-4px) scale(.99); }
+  to { opacity: 1; transform: none; }
+}
+.ac-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 11px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background .12s, color .12s;
+}
+.ac-item + .ac-item { margin-top: 1px; }
+.ac-item:hover,
+.ac-item.active { background: rgba(var(--accent-rgb), .12); }
+.ac-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.ac-cat {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* На телефоне поля не должны быть мельче 16px — иначе iPhone зумит страницу при фокусе */
+@media (pointer: coarse) {
+  .add-row input,
+  .field,
+  .ac-item { font-size: 16px; }
+  .ac-cat { font-size: 11.5px; }
+}
+
 /* ---------- секции ---------- */
 
 .section { margin-top: 22px; }
