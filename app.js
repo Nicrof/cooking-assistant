@@ -4369,6 +4369,12 @@ function renderPicker() {
   const el = $('#picker');
   const prevBody = el.querySelector('.picker-body');
   const prevScroll = prevBody ? prevBody.scrollTop : null;
+  /* запоминаем, докуда долистаны строки категорий и подборок, чтобы после
+     перерисовки они не прыгали обратно к первому пункту */
+  const prevCatTabs = el.querySelector('.cat-tabs');
+  const prevCatScroll = prevCatTabs ? prevCatTabs.scrollLeft : 0;
+  const prevFilterTabs = el.querySelector('.filter-tabs');
+  const prevFilterScroll = prevFilterTabs ? prevFilterTabs.scrollLeft : 0;
   const meal = picker.meal;
   const curIds = slotIds(picker.day, meal);
   const p = pickerDishes(meal);
@@ -4528,7 +4534,27 @@ function renderPicker() {
     if (prevScroll !== null) newBody.scrollTop = prevScroll;
     else newBody.scrollTop = 0;
   }
+  const newCatTabs = el.querySelector('.cat-tabs');
+  if (newCatTabs && prevCatScroll) newCatTabs.scrollLeft = prevCatScroll;
+  const newFilterTabs = el.querySelector('.filter-tabs');
+  if (newFilterTabs && prevFilterScroll) newFilterTabs.scrollLeft = prevFilterScroll;
 }
+
+/* Колесо мыши над строками категорий и подборок листает их по горизонтали */
+document.addEventListener('wheel', function (e) {
+  const row = e.target && e.target.closest ? e.target.closest('.cat-tabs, .filter-tabs') : null;
+  if (!row) return;
+  if (row.scrollWidth <= row.clientWidth + 1) return;
+  const dx = e.deltaX || 0;
+  const dy = e.deltaY || 0;
+  let delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+  if (!delta) return;
+  if (e.deltaMode === 1) delta *= 32;
+  else if (e.deltaMode === 2) delta *= row.clientWidth;
+  const before = row.scrollLeft;
+  row.scrollLeft = before + delta;
+  if (row.scrollLeft !== before) e.preventDefault();
+}, { passive: false });
 
 /* ---------- рендер ---------- */
 
