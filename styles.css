@@ -1680,45 +1680,6 @@ select.field {
   color: var(--text);
   box-shadow: 0 3px 10px rgba(var(--shadow-rgb), .12);
 }
-.account-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 13px;
-  margin: 4px 0 14px;
-  border-radius: 16px;
-  background: linear-gradient(160deg, rgba(var(--accent-rgb), .13), rgba(var(--accent-2-rgb), .07));
-  border: 1px solid rgba(var(--accent-rgb), .24);
-}
-.account-avatar {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 18px;
-  font-weight: 750;
-  color: var(--on-accent);
-  background: var(--grad-accent);
-  box-shadow: 0 4px 12px rgba(var(--accent-rgb), .24);
-}
-.account-info { min-width: 0; }
-.account-info b {
-  display: block;
-  font-size: 14.5px;
-  letter-spacing: -.2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.account-info small {
-  display: block;
-  margin-top: 2px;
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--muted);
-}
 .account-code {
   font-size: 24px;
   font-weight: 700;

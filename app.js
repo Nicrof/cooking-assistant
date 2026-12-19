@@ -2327,8 +2327,6 @@ function accountSheetHtml() {
       '<div class="sheet-title"><h2>Аккаунт</h2><div class="dish-meta">' + esc(email) + '</div></div>' +
       '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
       '<div class="sheet-body">' +
-      '<div class="account-card"><div class="account-avatar">' + esc((email.trim().charAt(0) || '?').toUpperCase()) + '</div>' +
-      '<div class="account-info"><b>' + esc(email) + '</b><small>Личные данные синхронизируются между устройствами</small></div></div>' +
       '<p class="ai-lead">В аккаунте сохраняются продукты, меню на неделю, покупки, исключения, избранное, «Не нравится» и блюда ИИ. При входе на другом устройстве они загрузятся автоматически. Ключ ИИ и семейный раздел настраиваются отдельно.</p>' +
       status +
       '<p class="fam-tiny">После выхода личные данные на этом устройстве будут очищены — в аккаунте они останутся.</p>' +
@@ -2825,9 +2823,8 @@ function renderTopbarAccount() {
   const accLabel = logged ? ('Аккаунт: ' + email) : 'Войти или зарегистрироваться';
   const accBtn = '<button class="account-btn' + (logged ? ' logged' : '') + '" data-action="account" aria-label="' + esc(accLabel) + '" title="' + esc(accLabel) + '">' +
     (logged ? esc(ch) : uiIcon('user', 'account-ico')) + '</button>';
-  const meta = '<button class="account-name' + (logged ? '' : ' muted') + '" data-action="account" title="' + esc(accLabel) + '">' +
-    esc(logged ? email : 'Войти в аккаунт') + '</button>';
-  el.innerHTML = accBtn + '<div class="account-meta">' + meta + '</div>';
+  const meta = logged ? '' : '<div class="account-meta"><button class="account-name muted" data-action="account" title="' + esc(accLabel) + '">Войти в аккаунт</button></div>';
+  el.innerHTML = accBtn + meta;
 }
 
 function renderTopbarTools() {
