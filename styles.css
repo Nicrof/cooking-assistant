@@ -1232,6 +1232,11 @@ html.pwa .app {
   font-size: 12px;
   line-height: 1.45;
 }
+.pack-loading {
+  margin: -6px 0 10px;
+  font-size: 11.5px;
+  color: var(--muted-2);
+}
 
 .cat-chip {
   flex: 0 0 auto;

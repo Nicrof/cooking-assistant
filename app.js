@@ -598,37 +598,26 @@ function isHalal(r) {
   return !(r.ing || []).some(function (i) { return NON_HALAL.indexOf(canon(i.n)) !== -1; });
 }
 
-const CUISINE_LABELS = {
-  'итальянская кухня': 'Итальянские',
-  'татарская кухня': 'Татарские',
-  'грузинская кухня': 'Грузинские',
-  'французская кухня': 'Французские',
-  'баварская кухня': 'Баварские',
-  'узбекская кухня': 'Узбекские',
-  'азербайджанская кухня': 'Азербайджанские',
-  'казахская кухня': 'Казахские',
-  'турецкая кухня': 'Турецкие',
-  'кавказская кухня': 'Кавказские',
-  'индийская кухня': 'Индийские',
-  'марокканская кухня': 'Марокканские',
-  'ближневосточная кухня': 'Ближневосточные',
-  'греческая кухня': 'Греческие',
-  'тайская кухня': 'Тайские',
-  'американская кухня': 'Американские',
-  'гавайская кухня': 'Гавайские'
-};
+/* Порядок известных кухонь в подборках. Любая новая кухня (например, «осетинская кухня»)
+   попадёт в сортировку сама — название чипса строится автоматически: «Осетинские». */
 const CUISINE_ORDER = [
   'итальянская кухня', 'татарская кухня', 'грузинская кухня', 'французская кухня', 'баварская кухня',
+  'русская кухня', 'осетинская кухня', 'венгерская кухня', 'белорусская кухня',
   'узбекская кухня', 'азербайджанская кухня', 'казахская кухня', 'турецкая кухня', 'кавказская кухня',
   'индийская кухня', 'марокканская кухня', 'ближневосточная кухня',
   'греческая кухня', 'тайская кухня', 'американская кухня', 'гавайская кухня'
 ];
+const CUISINE_LABELS = {
+  'ближневосточная кухня': 'Ближневосточные'
+};
 
 function cuisineChipLabel(c) {
   if (CUISINE_LABELS[c]) return CUISINE_LABELS[c];
-  const base = String(c || '').replace(/\s*кухня\s*$/i, '').trim();
+  const base = String(c || '').replace(/\s*кухня\s*$/i, '').trim().toLowerCase();
   if (!base) return 'Другие кухни';
-  return base.charAt(0).toUpperCase() + base.slice(1) + ' кухня';
+  let label = /ая$/.test(base) ? base.slice(0, -2) + 'ие' : base;
+  if (!/ие$|ые$/.test(label)) label += ' кухня';
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 function pool() {
@@ -754,7 +743,8 @@ function cleanPlan() {
     MEAL_SLOTS.forEach(function (m) {
       const kept = slotIds(day, m.key).filter(function (id) {
         const r = byId(id);
-        if (!r) return false;
+        /* пока дополнительные пачки рецептов не догрузились, незнакомый id не удаляем */
+        if (!r) return packsPending();
         if (state.dislikes.indexOf(r.id) !== -1) return false;
         return !r.ing.some(function (i) { return isExcluded(i.n); });
       });
@@ -4425,6 +4415,7 @@ function renderPicker() {
   if (asianCount) filterMap.asian = { id: 'asian', label: 'Азиатские', count: asianCount, test: function (x) { return !!x.r.asian; } };
   const filterOrder = [
     'mine', 'итальянская кухня', 'татарская кухня', 'halal', 'грузинская кухня', 'французская кухня', 'баварская кухня',
+    'русская кухня', 'осетинская кухня', 'венгерская кухня', 'белорусская кухня',
     'узбекская кухня', 'азербайджанская кухня', 'казахская кухня', 'турецкая кухня', 'кавказская кухня', 'индийская кухня',
     'марокканская кухня', 'ближневосточная кухня',
     'греческая кухня', 'тайская кухня', 'американская кухня', 'гавайская кухня', 'asian'
@@ -4461,6 +4452,7 @@ function renderPicker() {
   const halalNote = activeFilter === 'halal'
     ? '<div class="filter-note">Халяль: без свинины, алкоголя и продуктов из спорного мяса. Мясо и птицу берите халяльные.</div>'
     : '';
+  const loadingNote = packsPending() ? '<div class="pack-loading">Загружаем ещё рецепты…</div>' : '';
 
   function gridHtml(list, makeOpts) {
     let h = '';
@@ -4495,7 +4487,7 @@ function renderPicker() {
     '<button class="chip toggle' + (state.onlyQuick ? ' on' : '') + '" data-action="quick">⚡ до 30 мин</button>' +
     '<span class="picker-note">можно несколько блюд</span></div>' +
     '<div class="cat-tabs" role="tablist" aria-label="Категории блюд">' + catsHtml + '</div>' +
-    filtersHtml + halalNote;
+    filtersHtml + halalNote + loadingNote;
 
   const anyFilter = activeCat !== 'all' || activeFilter !== 'all';
   let readyEmpty;
@@ -5191,6 +5183,56 @@ if (window.visualViewport) {
   });
 })();
 
+/* ---------- дополнительные рецепты: грузим пачками после запуска ----------
+   Базовые рецепты лежат в data.js, остальные — в recipes/pack-XX.js.
+   Телефон сначала показывает приложение, а пачки догружаются в фоне. */
+const RECIPE_PACKS = [
+  'recipes/pack-01.js',
+  'recipes/pack-02.js'
+];
+let recipePacksLeft = RECIPE_PACKS.length;
+let recipePacksLoading = false;
+let packsRefreshTimer = 0;
+
+function packsPending() {
+  return recipePacksLoading || recipePacksLeft > 0;
+}
+
+function refreshAfterPacks() {
+  if (packsRefreshTimer) return;
+  packsRefreshTimer = setTimeout(function () {
+    packsRefreshTimer = 0;
+    if (picker) { renderPicker(); return; }
+    if (openId || !$('#modal').hidden) return;
+    if (activeTab === 'plan' || activeTab === 'fav' || activeTab === 'shop') render();
+  }, 160);
+}
+
+function onRecipesPackLoaded() {
+  refreshAfterPacks();
+}
+
+function loadRecipePacks() {
+  if (recipePacksLoading || !RECIPE_PACKS.length) return;
+  recipePacksLoading = true;
+  let i = 0;
+  (function next() {
+    if (i >= RECIPE_PACKS.length) {
+      recipePacksLoading = false;
+      recipePacksLeft = 0;
+      refreshAfterPacks();
+      return;
+    }
+    recipePacksLeft = RECIPE_PACKS.length - i;
+    const s = document.createElement('script');
+    s.src = RECIPE_PACKS[i++];
+    s.async = true;
+    s.onload = function () { refreshAfterPacks(); setTimeout(next, 20); };
+    s.onerror = function () { setTimeout(next, 20); };
+    document.head.appendChild(s);
+  })();
+}
+
 let toastTimer = null;
 function toast(msg) {
   const t = $('#toast');
@@ -5228,6 +5270,7 @@ if (space === 'family' && fam && fam.info) {
 }
 render();
 loadAuthSettings();
+setTimeout(loadRecipePacks, 350);
 if (location.hash && location.hash.indexOf('access_token=') !== -1) {
   consumeAuthRedirect();
 } else if (isUserLoggedIn()) {
