@@ -1650,6 +1650,11 @@ function closeOverlaysForSwitch() {
 
 function switchSpace(target) {
   target = target === 'family' ? 'family' : 'my';
+  /* Повторное нажатие на активную вкладку «Семья» открывает меню семьи */
+  if (target === 'family' && space === 'family' && fam && fam.info) {
+    openFamilySheet();
+    return;
+  }
   if (target === space) return;
   closeOverlaysForSwitch();
   familyError = '';
@@ -2820,21 +2825,8 @@ function renderTopbarAccount() {
   const accLabel = logged ? ('Аккаунт: ' + email) : 'Войти или зарегистрироваться';
   const accBtn = '<button class="account-btn' + (logged ? ' logged' : '') + '" data-action="account" aria-label="' + esc(accLabel) + '" title="' + esc(accLabel) + '">' +
     (logged ? esc(ch) : uiIcon('user', 'account-ico')) + '</button>';
-  let meta = '';
-  if (fam && fam.info) {
-    const dirty = !!(fam.dirty && fam.dirty.length);
-    const st = (syncBusy || dirty)
-      ? '<span class="sync-dot busy"></span>'
-      : (syncError ? '<span class="sync-dot off"></span>' : '<span class="sync-dot ok"></span>');
-    const human = syncError ? 'нет связи с облаком' : ((syncBusy || dirty) ? 'сохраняем…' : 'всё сохранено');
-    meta = '<button class="account-fam" data-action="familyInfo" title="Семья: ' + esc(human) + '" aria-label="Ваша семья: ' + esc(fam.info.name) + ' — ' + esc(human) + '">' +
-      '<span class="account-fam-label">Ваша семья:</span>' +
-      '<span class="account-fam-row"><span class="account-fam-name">' + esc(fam.info.name) + '</span>' + st + '</span>' +
-      '</button>';
-  } else {
-    meta = '<button class="account-name' + (logged ? '' : ' muted') + '" data-action="account" title="' + esc(accLabel) + '">' +
-      esc(logged ? email : 'Войти в аккаунт') + '</button>';
-  }
+  const meta = '<button class="account-name' + (logged ? '' : ' muted') + '" data-action="account" title="' + esc(accLabel) + '">' +
+    esc(logged ? email : 'Войти в аккаунт') + '</button>';
   el.innerHTML = accBtn + '<div class="account-meta">' + meta + '</div>';
 }
 
@@ -2850,10 +2842,11 @@ function renderTopbarTools() {
 
 function renderSpaceBar() {
   const el = $('#spacebar');
+  const famHint = (space === 'family' && fam && fam.info) ? ' title="Открыть меню семьи"' : '';
   if (el) {
     el.innerHTML = '<div class="space-toggle">' +
       '<button class="space-btn' + (space === 'my' ? ' active' : '') + '" data-action="space" data-space="my">' + uiIcon('user', 'space-ico') + '<span>Моё</span></button>' +
-      '<button class="space-btn' + (space === 'family' ? ' active' : '') + '" data-action="space" data-space="family">' + uiIcon('users', 'space-ico') + '<span>Семья</span></button>' +
+      '<button class="space-btn' + (space === 'family' ? ' active' : '') + '" data-action="space" data-space="family"' + famHint + '>' + uiIcon('users', 'space-ico') + '<span>Семья</span></button>' +
       '</div>';
   }
   renderTopbarAccount();

@@ -204,7 +204,7 @@ html.pwa .app {
   padding: 0;
   margin: 0;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 650;
   color: var(--text-soft);
   line-height: 1.2;
@@ -218,53 +218,6 @@ html.pwa .app {
 }
 .account-name.muted { color: var(--muted); font-weight: 600; }
 .account-name:active { opacity: .65; }
-
-.account-fam {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  max-width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 3px 4px 4px;
-  border-radius: 12px;
-  border: 1px solid rgba(var(--accent-2-rgb), .3);
-  background: linear-gradient(135deg, rgba(var(--accent-2-rgb), .22), rgba(var(--accent-rgb), .14));
-  color: var(--text);
-  font-family: inherit;
-  text-align: left;
-  line-height: 1;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background .16s, transform .14s;
-}
-.account-fam:active { transform: scale(.97); }
-.account-fam-label {
-  font-size: 8px;
-  font-weight: 650;
-  letter-spacing: .1px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.account-fam-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  max-width: 100%;
-  min-width: 0;
-}
-.account-fam-name {
-  font-size: 11px;
-  font-weight: 750;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  max-width: 58px;
-}
-.account-fam .sync-dot { width: 6px; height: 6px; flex: 0 0 6px; }
 
 .topbar-right {
   display: flex;
@@ -2022,8 +1975,6 @@ select.field {
   .topbar { padding-left: 10px; padding-right: 10px; gap: 4px; }
   .topbar-left { gap: 5px; }
   .account-btn, .theme-btn { flex-basis: 32px; width: 32px; height: 32px; }
-  .account-fam { padding: 3px 6px 4px; }
-  .account-fam-name { max-width: 54px; }
   .space-btn { padding: 6px 8px; font-size: 11px; gap: 0; }
   .space-btn svg { display: none; }
   .tab[data-tab="mine"] { font-size: 9px; }
@@ -2084,11 +2035,7 @@ select.field {
   html .app > .topbar .theme-btn { flex: 0 0 38px; width: 38px; height: 38px; }
   html .app > .topbar .account-btn svg,
   html .app > .topbar .theme-btn svg { width: 19px; height: 19px; }
-  html .app > .topbar .account-name { font-size: 13px; }
-  html .app > .topbar .account-fam { padding: 4px 9px 5px; border-radius: 14px; }
-  html .app > .topbar .account-fam-label { font-size: 9.5px; }
-  html .app > .topbar .account-fam-name { font-size: 13px; max-width: 150px; }
-  html .app > .topbar .account-fam-row { gap: 5px; }
+  html .app > .topbar .account-name { font-size: 13px; max-width: 180px; }
   html .app > .topbar .spacebar { padding: 0; justify-content: center; }
   html .app > .topbar .space-toggle { min-width: 172px; border-radius: 15px; padding: 3px; gap: 2px; }
   html .app > .topbar .space-btn { flex: 1 1 0; justify-content: center; padding: 8px 10px; font-size: 13px; gap: 5px; border-radius: 12px; }
