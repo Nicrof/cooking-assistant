@@ -4316,7 +4316,7 @@ function openSlotChooser(id) {
 
 function openPicker(day, meal) {
   if (aiAbort) { const a = aiAbort; aiAbort = null; try { a.abort(); } catch (e) {} }
-  picker = { day: day, meal: meal, cat: 'all', filter: 'all', ai: [], aiLoading: false, aiError: '' };
+  picker = { day: day, meal: meal, cat: 'all', filter: 'all', query: '', ai: [], aiLoading: false, aiError: '' };
   renderPicker();
   const el = $('#picker');
   el.hidden = false;
@@ -4364,18 +4364,59 @@ function pickerGroups(list, catOrder) {
   });
 }
 
-function renderPicker() {
-  if (!picker) return;
+function pickerSearchBoxHtml() {
+  const q = picker.query || '';
+  return '<div class="pick-search">' +
+    '<svg class="pick-search-ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.8 12.8L17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' +
+    '<input id="pickSearch" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Поиск по всем блюдам" aria-label="Поиск по всем блюдам" value="' + esc(q) + '" />' +
+    '<button type="button" id="pickSearchClear" class="pick-search-clear" data-action="pickSearchClear" aria-label="Очистить поиск"' + (q ? '' : ' hidden') + '>×</button>' +
+    '</div>';
+}
+
+/* Поиск по ВСЕМ блюдам (любой приём пищи, независимо от того, хватает ли продуктов) */
+function pickerSearchHtml(query) {
+  const q = String(query || '').trim();
+  const nq = norm(q);
+  const tokens = nq.split(' ').filter(Boolean);
+  const scored = [];
+  pool().forEach(function (r) {
+    const titleN = norm(r.title || '');
+    const ingN = norm((r.ing || []).map(function (i) { return i.n; }).join(' '));
+    const extraN = norm(r.cat || '') + ' ' + norm(r.cuisine || '');
+    const hay = titleN + ' ' + ingN + ' ' + extraN;
+    if (!tokens.every(function (t) { return hay.indexOf(t) !== -1; })) return;
+    let score = 0;
+    if (titleN.indexOf(nq) === 0) score += 5;
+    else if (titleN.indexOf(nq) !== -1) score += 4;
+    if (ingN.indexOf(nq) !== -1) score += 2;
+    if (extraN.indexOf(nq) !== -1) score += 1;
+    scored.push(Object.assign({ r: r, _score: score }, info(r)));
+  });
+  scored.sort(function (a, b) {
+    return b._score - a._score || (b.cookable ? 1 : 0) - (a.cookable ? 1 : 0) || a.r.time - b.r.time;
+  });
+  let h = '<div class="pick-search-note">Поиск идёт по всем рецептам, независимо от ваших продуктов и приёма пищи.</div>' +
+    '<div class="section-head"><span>Найдено блюд</span><span class="count">' + scored.length + '</span></div>';
+  if (!scored.length) {
+    return h + '<div class="pick-empty">По запросу «' + esc(q) + '» ничего не нашлось. Попробуйте другое название или ингредиент.</div>';
+  }
+  h += '<div class="pick-grid">' + scored.map(function (x) {
+    let opts;
+    if (x.cookable) {
+      const s = slotOf(x.r.id);
+      opts = { sub: s ? 'сейчас в меню: ' + dayName(s.day) + ' · ' + mealLabel(s.meal) : 'всё есть' };
+    } else {
+      opts = { badge: 'докупить ' + x.missing.length, warn: true, sub: 'не хватает: ' + x.missing.map(function (m) { return m.n; }).join(', ') };
+    }
+    return pickCard(x.r, opts);
+  }).join('') + '</div>';
+  return h;
+}
+
+function pickerBodyHtml() {
   prunePickerAI();
-  const el = $('#picker');
-  const prevBody = el.querySelector('.picker-body');
-  const prevScroll = prevBody ? prevBody.scrollTop : null;
-  /* запоминаем, докуда долистаны строки категорий и подборок, чтобы после
-     перерисовки они не прыгали обратно к первому пункту */
-  const prevCatTabs = el.querySelector('.cat-tabs');
-  const prevCatScroll = prevCatTabs ? prevCatTabs.scrollLeft : 0;
-  const prevFilterTabs = el.querySelector('.filter-tabs');
-  const prevFilterScroll = prevFilterTabs ? prevFilterTabs.scrollLeft : 0;
+  const query = String(picker.query || '').trim();
+  if (query) return pickerSearchHtml(query);
   const meal = picker.meal;
   const curIds = slotIds(picker.day, meal);
   const p = pickerDishes(meal);
@@ -4485,12 +4526,7 @@ function renderPicker() {
     };
   }
 
-  let html = '<div class="picker-head">' +
-    '<button class="back" data-action="closePicker" aria-label="Назад">‹</button>' +
-    '<div class="picker-titles"><div class="picker-kicker">' + esc(dayName(picker.day)) + ' · ' + mealLabel(meal) + '</div>' +
-    '<div class="picker-title">' + (curIds.length ? 'Добавить ещё блюдо' : 'Выберите блюдо') + '</div></div></div>' +
-    '<div class="picker-body">' +
-    '<div class="plan-tools">' +
+  let html = '<div class="plan-tools">' +
     '<button class="chip toggle' + (state.onlyQuick ? ' on' : '') + '" data-action="quick">⚡ до 30 мин</button>' +
     '<span class="picker-note">можно несколько блюд</span></div>' +
     '<div class="cat-tabs" role="tablist" aria-label="Категории блюд">' + catsHtml + '</div>' +
@@ -4528,17 +4564,63 @@ function renderPicker() {
   }
 
   html += aiBoxHtml();
-  html += '</div>';
-  el.innerHTML = html;
+  return html;
+}
+
+function updatePickerResults() {
+  if (!picker) return;
+  const el = $('#picker');
+  const body = el.querySelector('.picker-body');
+  if (!body) return;
+  body.innerHTML = pickerBodyHtml();
+  body.scrollTop = 0;
+  const clearBtn = $('#pickSearchClear');
+  if (clearBtn) clearBtn.hidden = !String(picker.query || '').trim();
+}
+
+function renderPicker() {
+  if (!picker) return;
+  prunePickerAI();
+  const el = $('#picker');
+  const prevBody = el.querySelector('.picker-body');
+  const prevScroll = prevBody ? prevBody.scrollTop : null;
+  /* запоминаем, докуда долистаны строки категорий и подборок, чтобы после
+     перерисовки они не прыгали обратно к первому пункту */
+  const prevCatTabs = el.querySelector('.cat-tabs');
+  const prevCatScroll = prevCatTabs ? prevCatTabs.scrollLeft : 0;
+  const prevFilterTabs = el.querySelector('.filter-tabs');
+  const prevFilterScroll = prevFilterTabs ? prevFilterTabs.scrollLeft : 0;
+  const active = document.activeElement;
+  const searchFocused = !!(active && active.id === 'pickSearch');
+  const selStart = searchFocused ? active.selectionStart : null;
+  const selEnd = searchFocused ? active.selectionEnd : null;
+  const meal = picker.meal;
+  const curIds = slotIds(picker.day, meal);
+  const bodyHtml = pickerBodyHtml();
+  el.innerHTML = '<div class="picker-head">' +
+    '<button class="back" data-action="closePicker" aria-label="Назад">‹</button>' +
+    '<div class="picker-titles"><div class="picker-kicker">' + esc(dayName(picker.day)) + ' · ' + mealLabel(meal) + '</div>' +
+    '<div class="picker-title">' + (curIds.length ? 'Добавить ещё блюдо' : 'Выберите блюдо') + '</div></div></div>' +
+    pickerSearchBoxHtml() +
+    '<div class="picker-body">' + bodyHtml + '</div>';
   const newBody = el.querySelector('.picker-body');
   if (newBody) {
-    if (prevScroll !== null) newBody.scrollTop = prevScroll;
+    if (prevScroll !== null && !searchFocused) newBody.scrollTop = prevScroll;
     else newBody.scrollTop = 0;
   }
   const newCatTabs = el.querySelector('.cat-tabs');
   if (newCatTabs && prevCatScroll) newCatTabs.scrollLeft = prevCatScroll;
   const newFilterTabs = el.querySelector('.filter-tabs');
   if (newFilterTabs && prevFilterScroll) newFilterTabs.scrollLeft = prevFilterScroll;
+  const clearBtn = $('#pickSearchClear');
+  if (clearBtn) clearBtn.hidden = !String(picker.query || '').trim();
+  if (searchFocused) {
+    const inp = $('#pickSearch');
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(selStart, selEnd); } catch (e) {}
+    }
+  }
 }
 
 /* Колесо мыши над строками категорий и подборок листает их по горизонтали */
@@ -4695,6 +4777,13 @@ document.addEventListener('click', function (e) {
       const pb = document.querySelector('#picker .picker-body');
       if (pb) pb.scrollTop = 0;
     }
+  } else if (a === 'pickSearchClear') {
+    if (picker) {
+      picker.query = '';
+      const inp = $('#pickSearch');
+      if (inp) { inp.value = ''; inp.focus(); }
+      updatePickerResults();
+    }
   } else if (a === 'shopToggle') {
     toggleShopItem(el.dataset.key);
   } else if (a === 'removeShopItem') {
@@ -4824,6 +4913,13 @@ document.addEventListener('submit', function (e) {
 });
 
 document.addEventListener('keydown', function (e) {
+  if (e.target && e.target.id === 'pickSearch') {
+    if (e.key === 'Escape' || e.key === 'Enter') {
+      e.preventDefault();
+      e.target.blur();
+      return;
+    }
+  }
   if (acKeydown(e)) return;
   if (e.key === 'Escape') {
     if (openId || !$('#modal').hidden) closeModal();
@@ -5084,6 +5180,12 @@ document.addEventListener('focusin', function (e) {
 
 document.addEventListener('input', function (e) {
   const input = e.target;
+  if (input && input.id === 'pickSearch') {
+    if (!picker) return;
+    picker.query = input.value || '';
+    updatePickerResults();
+    return;
+  }
   if (!input || !input.matches || !input.matches('[data-ac]')) return;
   acOpen(input);
 });

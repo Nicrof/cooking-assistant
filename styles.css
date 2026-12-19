@@ -1175,6 +1175,69 @@ html.pwa .app {
   margin-top: 1px;
 }
 
+/* поиск по всем блюдам в окне выбора */
+.pick-search {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 32px);
+  max-width: 928px;
+  margin: 0 auto 8px;
+  padding: 0 12px;
+  height: 44px;
+  box-sizing: border-box;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: border-color .16s, box-shadow .16s;
+}
+.pick-search:focus-within {
+  border-color: rgba(var(--accent-rgb), .45);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .10);
+}
+.pick-search-ico { flex: 0 0 auto; color: var(--muted); }
+.pick-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.pick-search input::placeholder { color: var(--muted-2); }
+.pick-search-clear {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: rgba(var(--tint-rgb), .08);
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.pick-search-clear[hidden] { display: none; }
+.pick-search-note {
+  margin: 2px 0 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-2);
+}
+
 .picker-body {
   flex: 1 1 auto;
   overflow-y: auto;
