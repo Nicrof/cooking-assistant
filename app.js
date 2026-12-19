@@ -4699,8 +4699,18 @@ function acPop() {
   return pop;
 }
 
+/* Ставит список под полем (или над ним, если снизу нет места).
+   Каждый кадр, пока список открыт, пересчитывает позицию: на iPhone при появлении
+   клавиатуры экран/контейнер ещё доезжает несколько кадров, и без слежения
+   список оставался на старой высоте и наезжал на поле. */
+function acIsTouch() {
+  try {
+    return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+  } catch (e) { return false; }
+}
+
 function acPosition() {
-  if (!acState) return;
+  if (!acState || acState.inline) return;
   const input = acState.input;
   const pop = acPop();
   if (!input || !input.isConnected) { acClose(); return; }
@@ -4712,10 +4722,22 @@ function acPosition() {
   const vRight = vv ? (vv.offsetLeft + vv.width) : window.innerWidth;
   const edge = 8;
   const gap = 6;
-  if (r.bottom < vTop + 2 || r.top > vBottom - 2) { acClose(); return; }
+  if (r.bottom < vTop + 2 || r.top > vBottom - 2) {
+    /* Пока клавиатура доезжает, поле может на миг оказаться вне видимой области —
+       прячем список, но закрываем только если поле реально ушло из вида. */
+    const now = Date.now();
+    if (!acState.outSince) acState.outSince = now;
+    if (now - acState.outSince > 350) { acClose(); return; }
+    if (pop.style.visibility !== 'hidden') pop.style.visibility = 'hidden';
+    return;
+  }
+  if (acState.outSince) {
+    acState.outSince = 0;
+    acState.lastPos = '';
+    pop.style.visibility = '';
+  }
   const width = Math.min(Math.max(Math.round(r.width), 190), 460);
-  pop.style.width = width + 'px';
-  pop.style.left = Math.round(Math.max(vLeft + edge, Math.min(r.left, vRight - width - edge))) + 'px';
+  const left = Math.round(Math.max(vLeft + edge, Math.min(r.left, vRight - width - edge)));
   const natural = pop.scrollHeight;
   const below = vBottom - r.bottom - gap - edge;
   const above = r.top - vTop - gap - edge;
@@ -4728,8 +4750,27 @@ function acPosition() {
     maxH = Math.min(300, above);
     top = r.top - gap - Math.min(natural, maxH);
   }
-  pop.style.maxHeight = Math.round(Math.max(84, maxH)) + 'px';
-  pop.style.top = Math.round(Math.max(vTop + edge, top)) + 'px';
+  const height = Math.round(Math.max(60, maxH));
+  const topPx = Math.round(Math.max(vTop + edge, top));
+  const key = [width, left, height, topPx].join('|');
+  if (acState.lastPos === key) return;
+  acState.lastPos = key;
+  pop.style.width = width + 'px';
+  pop.style.left = left + 'px';
+  pop.style.maxHeight = height + 'px';
+  pop.style.top = topPx + 'px';
+}
+
+let acRaf = 0;
+function acTrack() {
+  acRaf = 0;
+  if (!acState) return;
+  acPosition();
+  if (acState) acRaf = requestAnimationFrame(acTrack);
+}
+
+function acStartTrack() {
+  if (!acRaf) acRaf = requestAnimationFrame(acTrack);
 }
 
 function acOpen(input) {
@@ -4738,27 +4779,54 @@ function acOpen(input) {
   const matches = acMatches(acProductPool(), q);
   if (!matches.length) { acClose(); return; }
   const pop = acPop();
-  acState = { input: input, items: matches, index: -1 };
+  /* На телефонах и планшетах (сенсорный ввод) список показываем прямо под полем,
+     в потоке страницы: тогда клавиатура, прокрутка и «доезжающий» экран iPhone
+     никак не могут наложить его на поле ввода. На ПК — поверх страницы. */
+  const inline = acIsTouch();
+  acState = { input: input, items: matches, index: -1, inline: inline };
   pop.innerHTML = matches.map(function (n, i) {
     return '<button type="button" class="ac-item" role="option" data-ac-index="' + i + '">' +
       '<span class="ac-name">' + esc(n) + '</span>' +
       '<span class="ac-cat">' + esc(catOf(n)) + '</span>' +
       '</button>';
   }).join('');
+  if (inline) {
+    const anchor = input.closest('form') || input.closest('.ing-row') || input;
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(pop, anchor.nextSibling);
+    } else {
+      document.body.appendChild(pop);
+    }
+    pop.classList.add('ac-pop-inline');
+    pop.style.top = '';
+    pop.style.left = '';
+    pop.style.width = '';
+    pop.style.maxHeight = '';
+  } else {
+    if (pop.parentNode !== document.body) document.body.appendChild(pop);
+    pop.classList.remove('ac-pop-inline');
+  }
   pop.hidden = false;
+  pop.style.visibility = '';
   input.setAttribute('aria-expanded', 'true');
   input.setAttribute('aria-controls', 'acPop');
-  acPosition();
+  if (inline) {
+    if (acRaf) { cancelAnimationFrame(acRaf); acRaf = 0; }
+  } else {
+    acPosition();
+    acStartTrack();
+  }
 }
 
 function acClose() {
   const pop = document.getElementById('acPop');
-  if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  if (pop) { pop.hidden = true; pop.innerHTML = ''; pop.style.visibility = ''; }
   if (acState && acState.input) {
     acState.input.setAttribute('aria-expanded', 'false');
     acState.input.removeAttribute('aria-controls');
   }
   acState = null;
+  if (acRaf) { cancelAnimationFrame(acRaf); acRaf = 0; }
 }
 
 function acHighlight() {
