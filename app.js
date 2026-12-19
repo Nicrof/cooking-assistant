@@ -16,25 +16,35 @@ const AI_PROVIDERS = {
     label: 'Google Gemini (бесплатный ключ)',
     short: 'Google Gemini',
     model: 'gemini-3.8-flash',
-    hint: 'Ключ: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — вход через Google-аккаунт, банковская карта не нужна. Бесплатный тариф с суточным лимитом; если он закончился, укажите модель <b>gemini-3.5-flash-lite</b> или выберите другой сервис.'
+    models: [
+      { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash — основная, быстрая' },
+      { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite — облегчённая, если закончился лимит' }
+    ],
+    hint: 'Ключ: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — вход через Google-аккаунт, банковская карта не нужна. Бесплатный тариф с суточным лимитом; если он закончился, выберите в списке модель <b>gemini-3.5-flash-lite</b> или другой сервис.'
   },
   openrouter: {
     label: 'OpenRouter (есть бесплатные модели)',
     short: 'OpenRouter',
     model: 'openrouter/free',
-    hint: 'Ключ: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — регистрация без карты. Модель <b>openrouter/free</b> сама выбирает доступную бесплатную модель; можно указать любую с суффиксом :free. На бесплатном тарифе около 50 запросов в день.'
+    models: [
+      { id: 'openrouter/free', label: 'openrouter/free — сам выберет доступную бесплатную модель' }
+    ],
+    hint: 'Ключ: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — регистрация без карты. Модель <b>openrouter/free</b> сама выбирает доступную бесплатную модель. На бесплатном тарифе около 50 запросов в день.'
   },
   groq: {
     label: 'Groq (бесплатный тариф)',
     short: 'Groq',
     model: 'openai/gpt-oss-120b',
-    hint: 'Ключ: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — регистрация без карты. Модель по умолчанию — <b>openai/gpt-oss-120b</b> (бесплатный тариф с суточным лимитом), можно указать другую из консоли Groq.'
+    models: [
+      { id: 'openai/gpt-oss-120b', label: 'openai/gpt-oss-120b — бесплатный тариф' }
+    ],
+    hint: 'Ключ: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — регистрация без карты. Модель <b>openai/gpt-oss-120b</b> работает на бесплатном тарифе с суточным лимитом.'
   },
   custom: {
     label: 'Другой OpenAI-совместимый API',
     short: 'свой API',
     model: '',
-    hint: 'Подойдёт любой сервис с OpenAI-совместимым <b>/chat/completions</b>. Укажите полный адрес запроса, например https://api.example.com/v1/chat/completions.'
+    hint: 'Подойдёт любой сервис с OpenAI-совместимым <b>/chat/completions</b>. Укажите полный адрес запроса, например https://api.example.com/v1/chat/completions, и название модели из документации сервиса.'
   }
 };
 const AI_PROVIDER_ORDER = ['gemini', 'openrouter', 'groq', 'custom'];
@@ -65,6 +75,13 @@ function loadAI() {
     const s = JSON.parse(raw);
     const cfg = Object.assign(base, s);
     if (!AI_PROVIDERS[cfg.provider]) cfg.provider = 'gemini';
+    const pdef = AI_PROVIDERS[cfg.provider];
+    /* У встроенных сервисов модель берём только из проверенного списка,
+       чтобы в запрос не ушло случайно испорченное название. */
+    if (pdef.models && pdef.models.length) {
+      const known = pdef.models.some(function (m) { return m.id === cfg.model; });
+      if (!known) cfg.model = pdef.model;
+    }
     return cfg;
   } catch (e) {
     return base;
@@ -1164,6 +1181,23 @@ function aiBoxHtml() {
   return html;
 }
 
+/* Поле модели: у встроенных сервисов — только выпадающий список проверенных моделей;
+   ручной ввод остаётся лишь для «своего API», где название модели заранее неизвестно. */
+function aiModelFieldHtml(prov, current) {
+  const def = AI_PROVIDERS[prov] || AI_PROVIDERS.gemini;
+  if (!def.models || !def.models.length) {
+    return '<label class="field-label" for="aiModel">Модель</label>' +
+      '<input id="aiModel" class="field" type="text" autocomplete="off" spellcheck="false" placeholder="Название модели из документации сервиса" value="' + esc(current || '') + '" />';
+  }
+  const ids = def.models.map(function (m) { return m.id; });
+  const model = ids.indexOf(current) !== -1 ? current : def.model;
+  const opts = def.models.map(function (m) {
+    return '<option value="' + esc(m.id) + '"' + (m.id === model ? ' selected' : '') + '>' + esc(m.label) + '</option>';
+  }).join('');
+  return '<label class="field-label" for="aiModel">Модель</label>' +
+    '<select id="aiModel" class="field">' + opts + '</select>';
+}
+
 function openAISettings(autoStart) {
   pendingAIGenerate = !!autoStart;
   const prov = AI_PROVIDERS[aiConfig.provider] ? aiConfig.provider : 'gemini';
@@ -1185,8 +1219,7 @@ function openAISettings(autoStart) {
     '<select id="aiProvider" class="field">' + opts + '</select>' +
     '<label class="field-label" for="aiKey">API-ключ</label>' +
     '<input id="aiKey" class="field" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте ключ" value="' + esc(aiConfig.key || '') + '" />' +
-    '<label class="field-label" for="aiModel">Модель</label>' +
-    '<input id="aiModel" class="field" type="text" autocomplete="off" spellcheck="false" placeholder="Название модели" value="' + esc(model) + '" />' +
+    '<div id="aiModelField">' + aiModelFieldHtml(prov, model) + '</div>' +
     '<div id="aiCustomWrap"' + (prov === 'custom' ? '' : ' hidden') + '>' +
     '<label class="field-label" for="aiBase">Адрес API (chat/completions)</label>' +
     '<input id="aiBase" class="field" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1/chat/completions" value="' + esc(aiConfig.base || '') + '" />' +
@@ -1205,8 +1238,14 @@ function saveAISettings() {
   const prov = $('#aiProvider') ? $('#aiProvider').value : 'gemini';
   const def = AI_PROVIDERS[prov] || AI_PROVIDERS.gemini;
   const key = ($('#aiKey') ? $('#aiKey').value : '').trim();
-  const model = (($('#aiModel') ? $('#aiModel').value : '') || '').trim() || def.model || '';
+  let model = (($('#aiModel') ? $('#aiModel').value : '') || '').trim();
   const base = (($('#aiBase') ? $('#aiBase').value : '') || '').trim().replace(/\/+$/, '');
+  if (def.models && def.models.length) {
+    const known = def.models.some(function (m) { return m.id === model; });
+    model = known ? model : (def.model || '');
+  } else {
+    model = model || def.model || '';
+  }
 
   if (!key) { toast('Вставьте API-ключ'); return; }
   if (!model) { toast('Укажите название модели'); return; }
@@ -4621,8 +4660,8 @@ document.addEventListener('change', function (e) {
   if (!e.target || e.target.id !== 'aiProvider') return;
   const prov = e.target.value;
   const def = AI_PROVIDERS[prov] || AI_PROVIDERS.gemini;
-  const modelEl = $('#aiModel');
-  if (modelEl) modelEl.value = def.model || '';
+  const field = $('#aiModelField');
+  if (field) field.innerHTML = aiModelFieldHtml(prov, def.model);
   const wrap = $('#aiCustomWrap');
   if (wrap) wrap.hidden = prov !== 'custom';
   const hint = $('#aiHint');
