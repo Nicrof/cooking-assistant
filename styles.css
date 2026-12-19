@@ -1180,30 +1180,29 @@ html.pwa .app {
 
 .picker-note { font-size: 11.5px; color: var(--muted-2); margin-left: auto; }
 
-/* категории и сетка карточек в списке выбора */
-.cat-tabs {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  margin: 0 -2px 8px;
-  padding: 2px 2px 4px;
-  background: none;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.cat-tabs::-webkit-scrollbar { display: none; }
-
-/* вторая строка фильтров: подборки, кухни, халяль */
+/* категории и сетка карточек в списке выбора.
+   Никакой подложки/блюра/тени у строк — только чипсы на фоне экрана. */
+.cat-tabs,
 .filter-tabs {
   display: flex;
-  gap: 7px;
   overflow-x: auto;
-  margin: 0 -2px 12px;
+  margin-left: -2px;
+  margin-right: -2px;
   padding: 2px 2px 4px;
+  background: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
   scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  -ms-overflow-style: none;
+  position: static;
 }
-.filter-tabs::-webkit-scrollbar { display: none; }
+.cat-tabs { gap: 8px; margin-bottom: 8px; }
+.filter-tabs { gap: 7px; margin-bottom: 12px; }
+.cat-tabs::-webkit-scrollbar,
+.filter-tabs::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .filter-chip {
   flex: 0 0 auto;
   gap: 5px;

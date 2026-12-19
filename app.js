@@ -4446,9 +4446,9 @@ function renderPicker() {
   let filtersHtml = '';
   if (filters.length) {
     filtersHtml = '<div class="filter-tabs" role="group" aria-label="Подборки блюд">' +
-      '<button class="chip filter-chip' + (activeFilter === 'all' ? ' on' : '') + '" data-action="pickFilter" data-filter="all">Все</button>' +
       filters.map(function (f) {
-        return '<button class="chip filter-chip' + (activeFilter === f.id ? ' on' : '') + '" data-action="pickFilter" data-filter="' + esc(f.id) + '">' +
+        const on = activeFilter === f.id;
+        return '<button class="chip filter-chip' + (on ? ' on' : '') + '" data-action="pickFilter" data-filter="' + esc(f.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
           esc(f.label) + '<span class="cat-n">' + f.count + '</span></button>';
       }).join('') + '</div>';
   }
@@ -4661,7 +4661,9 @@ document.addEventListener('click', function (e) {
     }
   } else if (a === 'pickFilter') {
     if (picker) {
-      picker.filter = el.dataset.filter || 'all';
+      const f = el.dataset.filter || 'all';
+      /* нажали на активную подборку ещё раз — отменяем выбор */
+      picker.filter = (f === 'all' || picker.filter === f) ? 'all' : f;
       renderPicker();
       const pb = document.querySelector('#picker .picker-body');
       if (pb) pb.scrollTop = 0;
