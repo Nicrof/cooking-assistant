@@ -403,8 +403,8 @@ begin
 end;
 $$;
 
-revoke all on function public.remove_family_member(uuid) from public, anon;
-grant execute on function public.remove_family_member(uuid) to authenticated;
+revoke all on function public.remove_family_member(uuid) from public;
+grant execute on function public.remove_family_member(uuid) to anon, authenticated;
 
 -- 2. Если семью покидает владелец, а участники остались —
 --    владельцем становится самый первый из оставшихся участников ----
