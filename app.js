@@ -3452,7 +3452,8 @@ function dishCard(r, opts) {
   const tags = [];
   if (r.time > 0 && r.time <= 30) tags.push('быстро');
   tags.push(catTag(r.cat));
-  if (r.asian) tags.push('азия');
+  if (r.cuisine) tags.push(r.cuisine);
+  else if (r.asian) tags.push('азия');
   if (kindOf(r) === 'рыба') tags.push('рыба');
   else if (kindOf(r) === 'веге') tags.push('без мяса');
   const badge = opts.badge ? '<span class="dish-badge">' + esc(opts.badge) + '</span>' : '';
@@ -4221,7 +4222,7 @@ function openDish(id, target) {
     '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body">' +
     '<div class="pills"><span class="tag">' + esc(catTag(r.cat)) + '</span>' +
-    (r.asian ? '<span class="tag">азия</span>' : '') +
+    (r.cuisine ? '<span class="tag">' + esc(r.cuisine) + '</span>' : (r.asian ? '<span class="tag">азия</span>' : '')) +
     (r.time <= 30 ? '<span class="tag">быстро</span>' : '') +
     '<span class="tag' + (kind === 'веге' ? ' ok' : '') + '">' + kindTag + '</span>' +
     (inf.missing.length
