@@ -35,8 +35,10 @@ begin
 end;
 $$;
 
-revoke all on function public.remove_family_member(uuid) from public, anon;
-grant execute on function public.remove_family_member(uuid) to authenticated;
+-- Вызывать функцию могут и гости (анонимная сессия устройства), и аккаунты:
+-- владелец всё равно проверяется внутри по auth.uid() и created_by семьи.
+revoke all on function public.remove_family_member(uuid) from public;
+grant execute on function public.remove_family_member(uuid) to anon, authenticated;
 
 -- 2. Если семью покидает владелец, а участники остались —
 --    владельцем становится самый первый из оставшихся участников ----
