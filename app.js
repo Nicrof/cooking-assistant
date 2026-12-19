@@ -592,7 +592,7 @@ function isMeat(r) {
 /* ---------- халяль и кухни мира ---------- */
 
 /* Свинина, алкоголь, продукты из спорного мяса и фарш без уточнения вида мяса */
-const NON_HALAL = ['свинина', 'бекон', 'ветчина', 'колбаса', 'сосиски', 'фарш', 'сало', 'грудинка', 'корейка', 'вино красное', 'пиво', 'желатин', 'кровь'].map(canon);
+const NON_HALAL = ['свинина', 'бекон', 'ветчина', 'колбаса', 'сосиски', 'фарш', 'сало', 'грудинка', 'корейка', 'вино красное', 'вино белое', 'пиво', 'ром', 'водка', 'ликёр', 'коньяк', 'желатин', 'кровь'].map(canon);
 
 function isHalal(r) {
   return !(r.ing || []).some(function (i) { return NON_HALAL.indexOf(canon(i.n)) !== -1; });
@@ -4264,6 +4264,7 @@ function openDish(id, target) {
     targetNote +
     '<h4>Ингредиенты</h4><ul class="ing-list">' + ingHtml + '</ul>' +
     '<h4>Как готовить</h4><ol class="step-list">' + stepsHtml + '</ol>' +
+    (r.src ? '<p class="dish-source">Рецепт пересказан по материалам <a href="' + esc(r.src) + '" target="_blank" rel="noopener">gastronom.ru</a></p>' : '') +
     (r.mine
       ? '<div class="recipe-actions">' +
           '<button type="button" class="btn btn-sm grow" data-action="editRecipe" data-id="' + esc(id) + '">' + uiIcon('edit', 'btn-ico') + ' Изменить</button>' +
@@ -5226,7 +5227,8 @@ const RECIPE_PACKS = [
   'recipes/pack-09.js',
   'recipes/pack-10.js',
   'recipes/pack-11.js',
-  'recipes/pack-12.js'
+  'recipes/pack-12.js',
+  'recipes/pack-13.js'
 ];
 let recipePacksLeft = RECIPE_PACKS.length;
 let recipePacksLoading = false;

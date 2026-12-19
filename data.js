@@ -8905,6 +8905,17 @@ let RECIPE_PACKS_ADDED = 0;
 
 function registerRecipePack(pack) {
   if (!pack || !Array.isArray(pack.recipes)) return 0;
+  /* пачка может сама добавить новые продукты: { 'мидии': 'Мясо и рыба', ... } */
+  if (pack.products && typeof pack.products === 'object') {
+    Object.keys(pack.products).forEach(function (n) {
+      const cat = pack.products[n];
+      const c = canon(n);
+      if (!c) return;
+      CAT_LOOKUP[c] = cat;
+      if (!ING_CAT[n]) ING_CAT[n] = cat;
+      if (SUGGEST_PRODUCTS.indexOf(n) === -1 && SUGGEST_PRODUCTS.length < 140) SUGGEST_PRODUCTS.push(n);
+    });
+  }
   const haveIds = {};
   const haveTitles = {};
   RECIPES.forEach(function (r) {

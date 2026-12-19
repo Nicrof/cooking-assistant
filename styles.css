@@ -1248,6 +1248,13 @@ html.pwa .app {
   font-size: 11.5px;
   color: var(--muted-2);
 }
+.dish-source {
+  margin: 12px 0 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted-2);
+}
+.dish-source a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 
 .cat-chip {
   flex: 0 0 auto;
