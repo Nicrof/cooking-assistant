@@ -1182,20 +1182,57 @@ html.pwa .app {
 
 /* категории и сетка карточек в списке выбора */
 .cat-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 6;
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  margin: -6px -2px 12px;
-  padding: 8px 2px;
-  background: rgba(var(--chrome-rgb), .93);
-  backdrop-filter: blur(14px);
+  margin: 0 -2px 8px;
+  padding: 2px 2px 4px;
+  background: none;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
 .cat-tabs::-webkit-scrollbar { display: none; }
+
+/* вторая строка фильтров: подборки, кухни, халяль */
+.filter-tabs {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  margin: 0 -2px 12px;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.filter-tabs::-webkit-scrollbar { display: none; }
+.filter-chip {
+  flex: 0 0 auto;
+  gap: 5px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  background: transparent;
+  border-color: rgba(var(--tint-rgb), .14);
+}
+.filter-chip .cat-n { opacity: .55; }
+.filter-chip.on {
+  color: var(--accent-ink);
+  background: rgba(var(--accent-rgb), .14);
+  border-color: rgba(var(--accent-rgb), .38);
+  padding-right: 11px;
+  box-shadow: none;
+}
+.filter-chip.on .cat-n { opacity: .8; }
+.filter-note {
+  margin: -4px 0 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px dashed rgba(var(--ok-rgb), .35);
+  background: rgba(var(--ok-rgb), .07);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
 
 .cat-chip {
   flex: 0 0 auto;

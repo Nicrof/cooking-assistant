@@ -589,6 +589,43 @@ function isMeat(r) {
   return kindOf(r) === 'мясо';
 }
 
+/* ---------- халяль и кухни мира ---------- */
+
+/* Свинина, алкоголь, продукты из спорного мяса и фарш без уточнения вида мяса */
+const NON_HALAL = ['свинина', 'бекон', 'ветчина', 'колбаса', 'сосиски', 'фарш', 'сало', 'грудинка', 'корейка', 'вино красное', 'пиво', 'желатин', 'кровь'].map(canon);
+
+function isHalal(r) {
+  return !(r.ing || []).some(function (i) { return NON_HALAL.indexOf(canon(i.n)) !== -1; });
+}
+
+const CUISINE_LABELS = {
+  'итальянская кухня': 'Итальянские',
+  'татарская кухня': 'Татарские',
+  'грузинская кухня': 'Грузинские',
+  'французская кухня': 'Французские',
+  'баварская кухня': 'Баварские',
+  'узбекская кухня': 'Узбекские',
+  'азербайджанская кухня': 'Азербайджанские',
+  'марокканская кухня': 'Марокканские',
+  'ближневосточная кухня': 'Ближневосточные',
+  'греческая кухня': 'Греческие',
+  'тайская кухня': 'Тайские',
+  'американская кухня': 'Американские',
+  'гавайская кухня': 'Гавайские'
+};
+const CUISINE_ORDER = [
+  'итальянская кухня', 'татарская кухня', 'грузинская кухня', 'французская кухня', 'баварская кухня',
+  'узбекская кухня', 'азербайджанская кухня', 'марокканская кухня', 'ближневосточная кухня',
+  'греческая кухня', 'тайская кухня', 'американская кухня', 'гавайская кухня'
+];
+
+function cuisineChipLabel(c) {
+  if (CUISINE_LABELS[c]) return CUISINE_LABELS[c];
+  const base = String(c || '').replace(/\s*кухня\s*$/i, '').trim();
+  if (!base) return 'Другие кухни';
+  return base.charAt(0).toUpperCase() + base.slice(1) + ' кухня';
+}
+
 function pool() {
   return RECIPES.concat(state.myRecipes || []).filter(function (r) {
     if (state.dislikes.indexOf(r.id) !== -1) return false;
@@ -4223,6 +4260,7 @@ function openDish(id, target) {
     '<div class="sheet-body">' +
     '<div class="pills"><span class="tag">' + esc(catTag(r.cat)) + '</span>' +
     (r.cuisine ? '<span class="tag">' + esc(r.cuisine) + '</span>' : (r.asian ? '<span class="tag">азия</span>' : '')) +
+    (isHalal(r) ? '<span class="tag">халяль</span>' : '') +
     (r.time <= 30 ? '<span class="tag">быстро</span>' : '') +
     '<span class="tag' + (kind === 'веге' ? ' ok' : '') + '">' + kindTag + '</span>' +
     (inf.missing.length
@@ -4282,7 +4320,7 @@ function openSlotChooser(id) {
 
 function openPicker(day, meal) {
   if (aiAbort) { const a = aiAbort; aiAbort = null; try { a.abort(); } catch (e) {} }
-  picker = { day: day, meal: meal, cat: 'all', ai: [], aiLoading: false, aiError: '' };
+  picker = { day: day, meal: meal, cat: 'all', filter: 'all', ai: [], aiLoading: false, aiError: '' };
   renderPicker();
   const el = $('#picker');
   el.hidden = false;
@@ -4357,9 +4395,46 @@ function renderPicker() {
   if (activeCat !== 'all' && !counts[activeCat]) activeCat = 'all';
   picker.cat = activeCat;
 
+  /* Подборки: свои/наши рецепты, кухни мира и «Халяль».
+     Фильтры работают вместе с категорией блюда (например, Супы + Халяль). */
+  const mineLabel = space === 'family' ? 'Из наших рецептов' : 'Из моих рецептов';
+  const filterMap = {};
+  const mineCount = all.filter(function (x) { return x.r.mine; }).length;
+  if (mineCount) filterMap.mine = { id: 'mine', label: mineLabel, count: mineCount, test: function (x) { return !!x.r.mine; } };
+  const cuisineCounts = {};
+  let asianCount = 0;
+  let halalCount = 0;
+  all.forEach(function (x) {
+    if (x.r.cuisine) cuisineCounts[x.r.cuisine] = (cuisineCounts[x.r.cuisine] || 0) + 1;
+    if (x.r.asian) asianCount++;
+    if (isHalal(x.r)) halalCount++;
+  });
+  const unknownCuisines = Object.keys(cuisineCounts)
+    .filter(function (c) { return CUISINE_ORDER.indexOf(c) === -1; })
+    .sort();
+  CUISINE_ORDER.concat(unknownCuisines).forEach(function (c) {
+    if (!cuisineCounts[c]) return;
+    filterMap[c] = { id: c, label: cuisineChipLabel(c), count: cuisineCounts[c], test: function (x) { return x.r.cuisine === c; } };
+  });
+  if (halalCount) filterMap.halal = { id: 'halal', label: 'Халяль', count: halalCount, test: function (x) { return isHalal(x.r); } };
+  if (asianCount) filterMap.asian = { id: 'asian', label: 'Азиатские', count: asianCount, test: function (x) { return !!x.r.asian; } };
+  const filterOrder = [
+    'mine', 'итальянская кухня', 'татарская кухня', 'halal', 'грузинская кухня', 'французская кухня', 'баварская кухня',
+    'узбекская кухня', 'азербайджанская кухня', 'марокканская кухня', 'ближневосточная кухня',
+    'греческая кухня', 'тайская кухня', 'американская кухня', 'гавайская кухня', 'asian'
+  ];
+  Object.keys(filterMap).forEach(function (id) { if (filterOrder.indexOf(id) === -1) filterOrder.push(id); });
+  const filters = filterOrder.filter(function (id) { return !!filterMap[id]; }).map(function (id) { return filterMap[id]; });
+
+  let activeFilter = picker.filter || 'all';
+  if (activeFilter !== 'all' && filters.every(function (f) { return f.id !== activeFilter; })) activeFilter = 'all';
+  picker.filter = activeFilter;
+  const filterDef = filters.filter(function (f) { return f.id === activeFilter; })[0] || null;
+
   const inCat = function (x) { return activeCat === 'all' || (x.r.cat || 'Основное') === activeCat; };
-  const ready = readyAll.filter(inCat);
-  const almost = almostAll.filter(inCat);
+  const inFilter = function (x) { return !filterDef || filterDef.test(x); };
+  const ready = readyAll.filter(inCat).filter(inFilter);
+  const almost = almostAll.filter(inCat).filter(inFilter);
 
   let catsHtml = '<button class="chip cat-chip' + (activeCat === 'all' ? ' on' : '') + '" data-action="pickCat" data-cat="all">Все<span class="cat-n">' + all.length + '</span></button>';
   orderedCats.forEach(function (c) {
@@ -4367,6 +4442,19 @@ function renderPicker() {
     catsHtml += '<button class="chip cat-chip' + (activeCat === c ? ' on' : '') + '" data-action="pickCat" data-cat="' + esc(c) + '">' +
       esc(catLabel(c)) + '<span class="cat-n">' + counts[c] + '</span></button>';
   });
+
+  let filtersHtml = '';
+  if (filters.length) {
+    filtersHtml = '<div class="filter-tabs" role="group" aria-label="Подборки блюд">' +
+      '<button class="chip filter-chip' + (activeFilter === 'all' ? ' on' : '') + '" data-action="pickFilter" data-filter="all">Все</button>' +
+      filters.map(function (f) {
+        return '<button class="chip filter-chip' + (activeFilter === f.id ? ' on' : '') + '" data-action="pickFilter" data-filter="' + esc(f.id) + '">' +
+          esc(f.label) + '<span class="cat-n">' + f.count + '</span></button>';
+      }).join('') + '</div>';
+  }
+  const halalNote = activeFilter === 'halal'
+    ? '<div class="filter-note">Халяль: без свинины, алкоголя и продуктов из спорного мяса. Мясо и птицу берите халяльные.</div>'
+    : '';
 
   function gridHtml(list, makeOpts) {
     let h = '';
@@ -4400,25 +4488,37 @@ function renderPicker() {
     '<div class="plan-tools">' +
     '<button class="chip toggle' + (state.onlyQuick ? ' on' : '') + '" data-action="quick">⚡ до 30 мин</button>' +
     '<span class="picker-note">можно несколько блюд</span></div>' +
-    '<div class="cat-tabs" role="tablist" aria-label="Категории блюд">' + catsHtml + '</div>';
+    '<div class="cat-tabs" role="tablist" aria-label="Категории блюд">' + catsHtml + '</div>' +
+    filtersHtml + halalNote;
+
+  const anyFilter = activeCat !== 'all' || activeFilter !== 'all';
+  let readyEmpty;
+  if (!anyFilter) {
+    readyEmpty = 'Из ваших продуктов сейчас нет готовых блюд на ' + mealLabel(meal).toLowerCase() + (curIds.length ? ' — других вариантов не осталось.' : '. Посмотрите варианты с докупкой ниже.');
+  } else if (activeFilter === 'all') {
+    readyEmpty = 'В категории «' + catLabel(activeCat) + '» сейчас нет готовых блюд. Выберите другую категорию или посмотрите варианты с докупкой ниже.';
+  } else if (activeCat === 'all' && activeFilter === 'mine') {
+    readyEmpty = (space === 'family' ? 'В наших рецептах' : 'В ваших рецептах') + ' сейчас нет готовых блюд на ' + mealLabel(meal).toLowerCase() + '. Посмотрите варианты с докупкой ниже.';
+  } else if (activeCat === 'all') {
+    readyEmpty = 'В подборке «' + filterDef.label + '» сейчас нет готовых блюд на ' + mealLabel(meal).toLowerCase() + '. Посмотрите варианты с докупкой ниже.';
+  } else {
+    readyEmpty = 'Среди «' + catLabel(activeCat) + '» в подборке «' + filterDef.label + '» сейчас нет готовых блюд. Измените фильтр или посмотрите варианты с докупкой ниже.';
+  }
 
   html += '<div class="section-head"><span>Можно приготовить сейчас</span><span class="count">' + ready.length + '</span></div>';
   if (ready.length) {
     html += gridHtml(ready, readyOpts);
   } else {
-    html += '<div class="pick-empty">' + (activeCat === 'all'
-      ? 'Из ваших продуктов сейчас нет готовых блюд на ' + mealLabel(meal).toLowerCase() + (curIds.length ? ' — других вариантов не осталось.' : '. Посмотрите варианты с докупкой ниже.')
-      : 'В категории «' + esc(catLabel(activeCat)) + '» сейчас нет готовых блюд. Выберите другую категорию или посмотрите варианты с докупкой ниже.') +
-      '</div>';
+    html += '<div class="pick-empty">' + esc(readyEmpty) + '</div>';
   }
 
   html += '<div class="section-head pick-second"><span>Докупить — и приготовить</span><span class="count">' + almost.length + '</span></div>';
   if (almost.length) {
     html += gridHtml(almost, almostOpts);
   } else {
-    html += '<div class="pick-empty">' + (activeCat === 'all'
+    html += '<div class="pick-empty">' + (!anyFilter
       ? 'Нет блюд, для которых не хватало бы 1–2 продуктов.'
-      : 'В категории «' + esc(catLabel(activeCat)) + '» нет блюд с докупкой 1–2 продуктов.') +
+      : 'В выбранном фильтре нет блюд с докупкой 1–2 продуктов.') +
       '</div>';
   }
 
@@ -4555,6 +4655,13 @@ document.addEventListener('click', function (e) {
   } else if (a === 'pickCat') {
     if (picker) {
       picker.cat = el.dataset.cat || 'all';
+      renderPicker();
+      const pb = document.querySelector('#picker .picker-body');
+      if (pb) pb.scrollTop = 0;
+    }
+  } else if (a === 'pickFilter') {
+    if (picker) {
+      picker.filter = el.dataset.filter || 'all';
       renderPicker();
       const pb = document.querySelector('#picker .picker-body');
       if (pb) pb.scrollTop = 0;
