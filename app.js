@@ -3725,8 +3725,8 @@ function planWeekTabsHtml(selected) {
   items.push({ key: 'current', label: weekLabel(cur), current: true });
   return '<div class="week-tabs" role="tablist" aria-label="Недели меню">' + items.map(function (w) {
     const on = selected === w.key;
-    return '<button class="chip week-chip' + (on ? ' on' : '') + (w.current ? ' week-current' : '') + '" data-action="planWeek" data-week="' + esc(w.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
-      esc(w.label) + (w.current ? '<span class="cat-n">сейчас</span>' : '') + '</button>';
+    return '<button class="chip week-chip' + (on ? ' on' : '') + (w.current ? ' week-current' : '') + '" data-action="planWeek" data-week="' + esc(w.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' + (w.current ? ' aria-current="date"' : '') + '>' +
+      esc(w.label) + '</button>';
   }).join('') + '</div>';
 }
 

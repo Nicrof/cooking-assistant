@@ -1204,11 +1204,12 @@ html.pwa .app {
   letter-spacing: .04em;
 }
 .week-chip.on {
-  color: var(--on-accent);
-  background: var(--grad-accent);
-  border-color: transparent;
+  color: var(--accent-ink);
+  background: rgba(var(--accent-rgb), .10);
+  border-color: rgba(var(--accent-rgb), .6);
   border-style: solid;
   box-shadow: none;
+  font-weight: 700;
 }
 .week-chip.on .cat-n { opacity: .85; }
 .meal-empty {
