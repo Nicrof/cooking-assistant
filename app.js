@@ -4439,10 +4439,10 @@ function renderPicker() {
   const ready = readyAll.filter(inCat).filter(inFilter);
   const almost = almostAll.filter(inCat).filter(inFilter);
 
-  let catsHtml = '<button class="chip cat-chip' + (activeCat === 'all' ? ' on' : '') + '" data-action="pickCat" data-cat="all">Все<span class="cat-n">' + all.length + '</span></button>';
+  let catsHtml = '<button class="chip cat-chip' + (activeCat === 'all' ? ' on' : '') + '" data-action="pickCat" data-cat="all" aria-pressed="' + (activeCat === 'all' ? 'true' : 'false') + '">Все<span class="cat-n">' + all.length + '</span></button>';
   orderedCats.forEach(function (c) {
     if (!counts[c]) return;
-    catsHtml += '<button class="chip cat-chip' + (activeCat === c ? ' on' : '') + '" data-action="pickCat" data-cat="' + esc(c) + '">' +
+    catsHtml += '<button class="chip cat-chip' + (activeCat === c ? ' on' : '') + '" data-action="pickCat" data-cat="' + esc(c) + '" aria-pressed="' + (activeCat === c ? 'true' : 'false') + '">' +
       esc(catLabel(c)) + '<span class="cat-n">' + counts[c] + '</span></button>';
   });
 
@@ -4678,7 +4678,9 @@ document.addEventListener('click', function (e) {
     if (picker) renderPicker();
   } else if (a === 'pickCat') {
     if (picker) {
-      picker.cat = el.dataset.cat || 'all';
+      const c = el.dataset.cat || 'all';
+      /* нажали на активную категорию ещё раз — возвращаемся ко всем блюдам */
+      picker.cat = (c === 'all' || picker.cat === c) ? 'all' : c;
       renderPicker();
       const pb = document.querySelector('#picker .picker-body');
       if (pb) pb.scrollTop = 0;
