@@ -544,6 +544,7 @@ let openTarget = null;
 let picker = null;
 let planViewWeek = 'current';
 let historyOpen = [];
+let badRenderedSig = '';
 let modalSeq = 0;
 let myRecipeSearch = '';
 let aiAbort = null;
@@ -3510,7 +3511,7 @@ function restore(id) {
   closeModal();
   render();
   if (picker) renderPicker();
-  toast('Блюдо вернулось в подбор');
+  toast('Блюдо вернулось в рецепты');
 }
 
 function toggleBad(id) {
@@ -3678,7 +3679,7 @@ function pickCard(r, opts) {
   const sub = opts.sub
     ? '<div class="dish-sub' + (opts.warn ? ' warn' : '') + '">' + esc(opts.sub) + '</div>'
     : '';
-  return '<button class="dish" data-action="pickDish" data-id="' + r.id + '">' +
+  return '<button class="dish" data-action="' + (opts.action || 'pickDish') + '" data-id="' + r.id + '">' +
     '<div class="dish-emoji">' + r.emoji + '</div>' +
     '<div class="dish-body">' +
       '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
@@ -3769,11 +3770,18 @@ function viewProducts() {
   }
   html += '</div>';
 
-  html += '<div class="cta"><div class="cta-note">' +
-    (ready ? 'Сейчас доступно ' + ready + ' ' + plural(ready, 'блюдо', 'блюда', 'блюд')
-           : 'Пока не хватает продуктов ни на одно блюдо') +
-    '</div><button class="btn btn-primary btn-block" data-action="openMenu"' + (total ? '' : ' disabled') +
-    '>Перейти к меню</button></div>';
+  const badRecipes = (state.dislikes || []).map(function (id) { return byId(id); }).filter(Boolean);
+  badRenderedSig = badRecipes.map(function (r) { return r.id; }).join(',');
+  html += '<div class="section bad-section"><div class="section-head"><span>Рецепты, которые вам не понравились</span>' +
+    (badRecipes.length ? '<span class="count">' + badRecipes.length + '</span>' : '') + '</div>';
+  if (badRecipes.length) {
+    html += '<div class="pick-grid">' +
+      badRecipes.map(function (r) { return pickCard(r, { action: 'openBadDish' }); }).join('') +
+      '</div>';
+  } else {
+    html += '<p class="section-note">Пока пусто — блюда, отмеченные «Не нравится», появятся здесь, и их можно будет вернуть.</p>';
+  }
+  html += '</div>';
 
   return html;
 }
@@ -4449,7 +4457,7 @@ function closeModal() {
   modal.addEventListener('touchcancel', onEnd);
 })();
 
-function openDish(id, target) {
+function openDish(id, target, fromBad) {
   const r = byId(id);
   if (!r) return;
   openId = id;
@@ -4474,19 +4482,25 @@ function openDish(id, target) {
     return '<li><span class="num">' + (i + 1) + '</span><p>' + esc(s) + '</p></li>';
   }).join('');
 
-  let foot = '<button class="btn icon-btn' + (fav ? ' active' : '') + '" data-action="fav" data-id="' + id + '" aria-label="В избранное">' + uiIcon(fav ? 'favFill' : 'fav', 'btn-ico') + '</button>' +
-    '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + (bad ? ' Вернуть в подбор' : ' Не нравится') + '</button>';
-
-  if (openTarget) {
-    if (inTarget) {
-      foot += '<button class="btn grow" data-action="removeSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '" data-id="' + id + '">Убрать из меню</button>';
-    } else {
-      foot += '<button class="btn btn-primary grow" data-action="addToSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">Добавить</button>';
-    }
-  } else if (slot) {
-    foot += '<button class="btn grow" data-action="removeFromPlan" data-id="' + id + '">Убрать из меню</button>';
+  let foot;
+  if (fromBad && bad) {
+    /* Рецепт открыт из «Рецепты, которые вам не понравились»: только возврат, без лайка и добавления */
+    foot = '<button class="btn btn-primary grow" data-action="restore" data-id="' + id + '">Вернуть в рецепты</button>';
   } else {
-    foot += '<button class="btn btn-primary grow" data-action="chooseSlot" data-id="' + id + '">В меню</button>';
+    foot = '<button class="btn icon-btn' + (fav ? ' active' : '') + '" data-action="fav" data-id="' + id + '" aria-label="В избранное">' + uiIcon(fav ? 'favFill' : 'fav', 'btn-ico') + '</button>' +
+      '<button class="btn' + (bad ? ' active' : '') + '" data-action="bad" data-id="' + id + '">' + uiIcon('bad', 'btn-ico') + (bad ? ' Вернуть в подбор' : ' Не нравится') + '</button>';
+
+    if (openTarget) {
+      if (inTarget) {
+        foot += '<button class="btn grow" data-action="removeSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '" data-id="' + id + '">Убрать из меню</button>';
+      } else {
+        foot += '<button class="btn btn-primary grow" data-action="addToSlot" data-day="' + openTarget.day + '" data-meal="' + openTarget.meal + '">Добавить</button>';
+      }
+    } else if (slot) {
+      foot += '<button class="btn grow" data-action="removeFromPlan" data-id="' + id + '">Убрать из меню</button>';
+    } else {
+      foot += '<button class="btn btn-primary grow" data-action="chooseSlot" data-id="' + id + '">В меню</button>';
+    }
   }
 
   const targetNames = targetIds.map(function (x) {
@@ -5021,6 +5035,8 @@ document.addEventListener('click', function (e) {
     closePicker();
   } else if (a === 'pickDish') {
     openDish(el.dataset.id, picker ? { day: picker.day, meal: picker.meal } : null);
+  } else if (a === 'openBadDish') {
+    openDish(el.dataset.id, null, true);
   } else if (a === 'openDish') {
     const target = el.dataset.day !== undefined && el.dataset.meal
       ? { day: Number(el.dataset.day), meal: el.dataset.meal }
@@ -5651,6 +5667,10 @@ function refreshAfterPacks() {
     packsRefreshTimer = 0;
     if (picker) { renderPicker(); return; }
     if (openId || !$('#modal').hidden) return;
+    if (activeTab === 'products' && state.dislikes.length) {
+      const sig = state.dislikes.map(function (id) { return byId(id); }).filter(Boolean).map(function (r) { return r.id; }).join(',');
+      if (sig !== badRenderedSig) { render(); return; }
+    }
     if (activeTab === 'plan' || activeTab === 'fav' || activeTab === 'shop') render();
   }, 160);
 }

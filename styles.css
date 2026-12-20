@@ -532,9 +532,6 @@ html.pwa .app {
 .btn-ico { width: 19px; height: 19px; }
 .icon-btn .btn-ico { width: 22px; height: 22px; }
 
-.cta { margin-top: 26px; padding-bottom: 6px; }
-.cta-note { font-size: 12.5px; color: var(--muted); text-align: center; margin-bottom: 10px; }
-
 .notice {
   width: 100%;
   display: flex;
