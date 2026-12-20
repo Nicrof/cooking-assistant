@@ -2308,12 +2308,8 @@ select.field {
     padding: 30px 36px 46px;
     position: relative;
     z-index: 1;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--tint-rgb), .22) transparent;
   }
-  html .app > .screen::-webkit-scrollbar { display: block; width: 8px; }
-  html .app > .screen::-webkit-scrollbar-thumb { background: rgba(var(--tint-rgb), .2); border-radius: 999px; }
-  html .app > .screen::-webkit-scrollbar-track { background: transparent; }
+  html .app > .screen::-webkit-scrollbar { display: none; width: 0; height: 0; }
   html .app > .screen > * { width: 100%; max-width: 920px; margin-left: auto; margin-right: auto; }
   .hero { padding: 2px 2px 20px; }
   .hero h1 { font-size: 32px; }
@@ -2344,8 +2340,9 @@ select.field {
   .screen .days {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 20px;
+    gap: 22px 24px;
     align-items: start;
+    margin-top: 20px;
   }
   .screen .day { margin-top: 0; }
   .pick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
