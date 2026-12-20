@@ -543,6 +543,7 @@ let openId = null;
 let openTarget = null;
 let picker = null;
 let planViewWeek = 'current';
+let historyOpen = [];
 let modalSeq = 0;
 let myRecipeSearch = '';
 let aiAbort = null;
@@ -3804,6 +3805,16 @@ function planWeekTabsHtml(selected) {
   }).join('') + '</div>';
 }
 
+const DAY_CHEV = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function dayHeadHtml(day, i, count, open, action) {
+  return '<button class="day-head" type="button" data-action="' + action + '" data-day="' + i + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+    '<span class="day-label">' + esc(dayName(i)) + '</span>' +
+    '<span class="day-sum">' + (count ? count + ' ' + plural(count, 'блюдо', 'блюда', 'блюд') : 'пусто') + '</span>' +
+    '<span class="day-chev" aria-hidden="true">' + DAY_CHEV + '</span>' +
+    '</button>';
+}
+
 function viewPlanHistory(key) {
   const plan = normalizePlan(state.planWeeks[key]);
   const filled = planDishCount(plan);
@@ -3817,12 +3828,15 @@ function viewPlanHistory(key) {
     '<div class="banner-note">Так выглядело ваше меню на этой неделе. Прошлые недели доступны только для просмотра — нажмите на блюдо, чтобы открыть рецепт.</div></div>';
   html += '<div class="days days-history">';
   plan.forEach(function (day, i) {
-    html += '<div class="day"><div class="day-label">' + esc(dayName(i)) + '</div>';
+    const open = historyOpen.indexOf(i) !== -1;
+    let body = '';
+    let dishCnt = 0;
     MEAL_SLOTS.forEach(function (m) {
       const ids = sortIdsByCourse(planSlotArray(day && day[m.key]));
-      html += '<div class="meal-label">' + m.label + (ids.length > 1 ? '<span class="meal-count">' + ids.length + '</span>' : '') + '</div>';
+      ids.forEach(function (id) { if (byId(id)) dishCnt++; });
+      body += '<div class="meal-label">' + m.label + (ids.length > 1 ? '<span class="meal-count">' + ids.length + '</span>' : '') + '</div>';
       if (!ids.length) {
-        html += '<div class="meal-empty">не выбрано</div>';
+        body += '<div class="meal-empty">не выбрано</div>';
         return;
       }
       let cards = '';
@@ -3831,9 +3845,12 @@ function viewPlanHistory(key) {
         if (!r) return;
         cards += dishCard(r, {});
       });
-      html += cards ? '<div class="meal-dishes">' + cards + '</div>' : '<div class="meal-empty">не выбрано</div>';
+      body += cards ? '<div class="meal-dishes">' + cards + '</div>' : '<div class="meal-empty">не выбрано</div>';
     });
-    html += '</div>';
+    html += '<div class="day' + (open ? ' open' : '') + '">' +
+      dayHeadHtml(day, i, dishCnt, open, 'toggleHistoryDay') +
+      '<div class="day-body">' + body + '</div>' +
+      '</div>';
   });
   html += '</div>';
   return html;
@@ -3842,7 +3859,7 @@ function viewPlanHistory(key) {
 function viewPlan() {
   const cur = state.planKey || currentWeekKey();
   let selected = planViewWeek || 'current';
-  if (selected !== 'current' && (!state.planWeeks[selected] || !planDishCount(state.planWeeks[selected]))) selected = 'current';
+  if (selected !== 'current' && (!state.planWeeks[selected] || !planDishCount(state.planWeeks[selected]))) { selected = 'current'; historyOpen = []; }
   planViewWeek = selected;
   const tabsHtml = planWeekTabsHtml(selected);
   if (selected !== 'current') return tabsHtml + viewPlanHistory(selected);
@@ -3870,7 +3887,6 @@ function viewPlan() {
     '<div class="banner-note">' + note + '</div></div>';
 
   const openDays = planOpenDays();
-  const dayChev = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   html += '<div class="days">';
   state.plan.forEach(function (day, i) {
     const open = openDays.indexOf(i) !== -1;
@@ -3920,11 +3936,7 @@ function viewPlan() {
 
     const dishCnt = dayIds.filter(function (id) { return !!byId(id); }).length;
     html += '<div class="day' + (open ? ' open' : '') + '">' +
-      '<button class="day-head" type="button" data-action="toggleDay" data-day="' + i + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
-      '<span class="day-label">' + esc(dayName(i)) + '</span>' +
-      '<span class="day-sum">' + (dishCnt ? dishCnt + ' ' + plural(dishCnt, 'блюдо', 'блюда', 'блюд') : 'пусто') + '</span>' +
-      '<span class="day-chev" aria-hidden="true">' + dayChev + '</span>' +
-      '</button>' +
+      dayHeadHtml(day, i, dishCnt, open, 'toggleDay') +
       '<div class="day-body">' + body + '</div>' +
       '</div>';
   });
@@ -4918,9 +4930,10 @@ function render() {
     renderFamilyOnboarding();
     return;
   }
-  if (activeTab !== 'plan') planViewWeek = 'current';
+  if (activeTab !== 'plan') { planViewWeek = 'current'; historyOpen = []; }
   if (ensurePlanWeek(state)) {
     planViewWeek = 'current';
+    historyOpen = [];
     save();
   }
   const screen = $('#screen');
@@ -4961,9 +4974,21 @@ document.addEventListener('click', function (e) {
   } else if (a === 'planWeek') {
     const w = el.dataset.week || 'current';
     planViewWeek = (w === 'current' || (state.planWeeks && state.planWeeks[w])) ? w : 'current';
+    historyOpen = [];
     render();
     const sc = $('#screen');
     if (sc) sc.scrollTop = 0;
+  } else if (a === 'toggleHistoryDay') {
+    const di = Number(el.dataset.day);
+    if (Number.isInteger(di) && di >= 0 && di < DAYS) {
+      const pos = historyOpen.indexOf(di);
+      if (pos === -1) historyOpen.push(di); else historyOpen.splice(pos, 1);
+      historyOpen.sort(function (x, y) { return x - y; });
+      const sc = $('#screen');
+      const top = sc ? sc.scrollTop : 0;
+      render();
+      if (sc) sc.scrollTop = top;
+    }
   } else if (a === 'toggleDay') {
     const di = Number(el.dataset.day);
     if (Number.isInteger(di) && di >= 0 && di < DAYS) {
