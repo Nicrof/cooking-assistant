@@ -169,6 +169,7 @@ const DEFAULTS = {
   checked: {},
   shopExtra: [],
   shopBought: [],
+  shopRemoved: [],
   onlyQuick: false,
   tab: 'products',
   aiRecipes: [],
@@ -449,6 +450,20 @@ function cleanShopBought(v) {
   return out;
 }
 
+function cleanShopRemoved(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  const seen = {};
+  v.forEach(function (x) {
+    if (typeof x !== 'string' || !x.trim()) return;
+    const c = canon(x);
+    if (seen[c]) return;
+    seen[c] = 1;
+    out.push(c);
+  });
+  return out;
+}
+
 function sanitizeState(s) {
   if (!s || typeof s !== 'object') s = {};
   const out = Object.assign(freshState(), s);
@@ -463,6 +478,7 @@ function sanitizeState(s) {
     ? out.shopExtra.filter(function (x) { return typeof x === 'string' && x.trim(); })
     : [];
   out.shopBought = cleanShopBought(out.shopBought);
+  out.shopRemoved = cleanShopRemoved(out.shopRemoved);
   if (!out.checked || typeof out.checked !== 'object' || Array.isArray(out.checked)) out.checked = {};
   /* Старые отметки «куплено» переносим в продукты (в наличие) */
   const legacyBought = Object.keys(out.checked).filter(function (k) { return !!out.checked[k]; });
@@ -501,11 +517,11 @@ const SPACE_KEY = 'recipeApp.space.v1';
 const FAM_KEY = 'recipeApp.family.v1';
 const SB_AUTH_KEY = 'recipeApp.family.auth.v1';
 /* Что общее у семьи (остальное — личное: избранное, вкладка, ключ ИИ) */
-const SYNC_KEYS = ['products', 'excluded', 'plan', 'planKey', 'planWeeks', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'shopExtra', 'shopBought'];
+const SYNC_KEYS = ['products', 'excluded', 'plan', 'planKey', 'planWeeks', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'shopExtra', 'shopBought', 'shopRemoved'];
 /* Личный аккаунт (email + пароль) и что синхронизируется между устройствами */
 const USER_AUTH_KEY = 'recipeApp.user.auth.v1';
 const USER_SYNC_KEY = 'recipeApp.user.sync.v1';
-const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'planKey', 'planWeeks', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'favorites', 'shopExtra', 'shopBought'];
+const PERSONAL_SYNC_KEYS = ['products', 'excluded', 'plan', 'planKey', 'planWeeks', 'dislikes', 'checked', 'aiRecipes', 'myRecipes', 'myRecipesRemoved', 'favorites', 'shopExtra', 'shopBought', 'shopRemoved'];
 
 const firstRun = (function () {
   try { return !localStorage.getItem(LS_KEY); } catch (e) { return false; }
@@ -871,11 +887,32 @@ function shopItems() {
   return shopItemsFor(filledIds());
 }
 
+/* Продукт убрали из списка покупок крестиком (даже если он ещё нужен для меню) */
+function isShopRemoved(name) {
+  const c = canon(name);
+  return (state.shopRemoved || []).some(function (x) { return canon(x) === c; });
+}
+
 /* Полный список покупок: недостающее из меню + добавленное вручную + купленное (зачёркнутое) */
 function allShopItems() {
+  const planList = shopItems();
+  const planKeys = {};
+  planList.forEach(function (it) { planKeys[canon(it.name)] = 1; });
+  /* Скрытые продуктами считаем только те, что всё ещё нужны текущему меню:
+     если блюдо убрали из плана, продукт снова появится в списке при следующей готовке */
+  const hidden = {};
+  (state.shopRemoved || []).forEach(function (x) {
+    const c = canon(x);
+    if (planKeys[c]) hidden[c] = 1;
+  });
+  const hiddenKeys = Object.keys(hidden);
+  if (!packsPending() && hiddenKeys.length !== (state.shopRemoved || []).length) state.shopRemoved = hiddenKeys;
+
   const map = {};
-  shopItems().forEach(function (it) {
-    map[canon(it.name)] = { name: it.name, cat: it.cat, qty: it.qty, manual: false, manualOnly: false, bought: false, addedToProducts: false };
+  planList.forEach(function (it) {
+    const c = canon(it.name);
+    if (hidden[c]) return;
+    map[c] = { name: it.name, cat: it.cat, qty: it.qty, manual: false, manualOnly: false, bought: false, addedToProducts: false };
   });
   (state.shopExtra || []).forEach(function (raw) {
     const name = String(raw || '').trim();
@@ -894,6 +931,7 @@ function allShopItems() {
     const name = b.name.trim();
     if (!name) return;
     const c = canon(name);
+    if (hidden[c]) return;
     if (map[c]) { reactivated[c] = 1; return; } /* продукт снова нужен — строка активна */
     map[c] = {
       name: name,
@@ -923,6 +961,7 @@ function markShopBought(name, info) {
   const c = canon(n);
   if (!Array.isArray(state.shopBought)) state.shopBought = [];
   if (!Array.isArray(state.shopExtra)) state.shopExtra = [];
+  if (!Array.isArray(state.shopRemoved)) state.shopRemoved = [];
   const existing = allShopItems().filter(function (x) { return canon(x.name) === c; })[0];
   const src = info || existing || {};
   const wasInProducts = state.products.some(function (p) { return canon(p) === c; });
@@ -940,6 +979,9 @@ function markShopBought(name, info) {
   const beforeExtra = state.shopExtra.length;
   state.shopExtra = state.shopExtra.filter(function (x) { return canon(x) !== c; });
   if (state.shopExtra.length !== beforeExtra) changed = true;
+  const beforeRemoved = state.shopRemoved.length;
+  state.shopRemoved = state.shopRemoved.filter(function (x) { return canon(x) !== c; });
+  if (state.shopRemoved.length !== beforeRemoved) changed = true;
   const beforeBought = state.shopBought.length;
   state.shopBought = state.shopBought.filter(function (x) { return canon(x.name) !== c; });
   if (state.shopBought.length !== beforeBought) changed = true;
@@ -969,18 +1011,29 @@ function addShopExtra(name) {
   }
   state.shopExtra.push(n);
   state.shopBought = (state.shopBought || []).filter(function (x) { return canon(x.name) !== c; });
+  state.shopRemoved = (state.shopRemoved || []).filter(function (x) { return canon(x) !== c; });
   if (state.checked) delete state.checked[c];
   save();
   render();
   toast('Добавлено в список покупок');
 }
 
-/* Удалить строку из списка покупок (купленное при этом остаётся в «Продуктах») */
+/* Убрать строку из списка покупок: продукт не становится купленным и не попадает в «Продукты».
+   Если он ещё нужен для меню — запоминаем, что его убрали, чтобы он не возвращался в список. */
 function removeShopItem(name) {
-  const c = canon(name);
+  const n = String(name || '').trim();
+  if (!n) return;
+  const c = canon(n);
   state.shopExtra = (state.shopExtra || []).filter(function (x) { return canon(x) !== c; });
   state.shopBought = (state.shopBought || []).filter(function (x) { return canon(x.name) !== c; });
   if (state.checked) delete state.checked[c];
+  const neededByPlan = shopItems().some(function (it) { return canon(it.name) === c; });
+  if (neededByPlan) {
+    if (!Array.isArray(state.shopRemoved)) state.shopRemoved = [];
+    if (!state.shopRemoved.some(function (x) { return canon(x) === c; })) state.shopRemoved.push(c);
+  } else {
+    state.shopRemoved = (state.shopRemoved || []).filter(function (x) { return canon(x) !== c; });
+  }
   save();
   render();
   toast('Удалено из списка покупок');
@@ -1643,6 +1696,7 @@ function applyRemoteKey(k, v, st) {
   else if (k === 'myRecipesRemoved') mergeMyRecipesInto(st, [], v);
   else if (k === 'products' || k === 'excluded' || k === 'dislikes' || k === 'shopExtra') st[k] = Array.isArray(v) ? v.slice() : [];
   else if (k === 'shopBought') st.shopBought = cleanShopBought(v);
+  else if (k === 'shopRemoved') st.shopRemoved = cleanShopRemoved(v);
   else if (k === 'checked') st.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
 }
 
@@ -1918,6 +1972,8 @@ function applyPersonalKey(k, v) {
     myState[k] = Array.isArray(v) ? v.slice() : [];
   } else if (k === 'shopBought') {
     myState.shopBought = cleanShopBought(v);
+  } else if (k === 'shopRemoved') {
+    myState.shopRemoved = cleanShopRemoved(v);
   } else if (k === 'checked') {
     myState.checked = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
   }
@@ -3519,6 +3575,7 @@ function toggleShopItem(key) {
     return;
   }
   state.shopBought = (state.shopBought || []).filter(function (x) { return canon(x.name) !== c; });
+  state.shopRemoved = (state.shopRemoved || []).filter(function (x) { return canon(x) !== c; });
   if (item.manualOnly) {
     if (!Array.isArray(state.shopExtra)) state.shopExtra = [];
     if (!state.shopExtra.some(function (x) { return canon(x) === c; })) state.shopExtra.push(item.name);
@@ -3825,7 +3882,7 @@ function viewPlan() {
       }
     });
 
-    const dayShop = shopItemsFor(dayIds);
+    const dayShop = shopItemsFor(dayIds).filter(function (it) { return !isShopRemoved(it.name); });
     if (dayShop.length) {
       html += '<div class="day-shop">' +
         '<div class="day-shop-head">' + uiIcon('shop', 'day-shop-ico') +
@@ -3850,7 +3907,6 @@ function viewPlan() {
 
 function shopRowHtml(i) {
   const key = canon(i.name);
-  const canDel = i.bought || i.manual || i.manualOnly;
   return '<div class="shop-line">' +
     '<button class="shop-item' + (i.bought ? ' done' : '') + '" data-action="shopToggle" data-key="' + esc(key) + '" title="' +
     (i.bought ? 'Вернуть в список покупок' : 'Куплено — добавить в наличие') + '">' +
@@ -3858,10 +3914,8 @@ function shopRowHtml(i) {
     '<span class="shop-name">' + esc(i.name) + '</span>' +
     '<span class="shop-qty">' + esc(i.qty || (i.manualOnly ? 'вручную' : '')) + '</span>' +
     '</button>' +
-    (canDel
-      ? '<button class="shop-del" data-action="removeShopItem" data-name="' + esc(i.name) + '" aria-label="Удалить из списка покупок" title="Удалить">' +
-        '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>'
-      : '') +
+    '<button class="shop-del" data-action="removeShopItem" data-name="' + esc(i.name) + '" aria-label="Убрать из списка покупок" title="Убрать из списка покупок">' +
+      '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>' +
     '</div>';
 }
 
