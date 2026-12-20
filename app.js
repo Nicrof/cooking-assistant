@@ -3709,8 +3709,6 @@ function slotButton(day, meal) {
 
 function viewProducts() {
   const total = state.products.length;
-  const ready = readyDishCount();
-  const quick = SUGGEST_PRODUCTS.filter(function (n) { return !hasProduct(n) && !isExcluded(n); }).slice(0, 10);
   const myIng = myRecipeIngredients().filter(function (n) { return !hasProduct(n) && !isExcluded(n); });
 
   const groups = {};
@@ -3726,13 +3724,6 @@ function viewProducts() {
   html += '<form class="add-row" id="addForm" autocomplete="off">' +
     '<input id="prodInput" data-ac="products" placeholder="Например, курица" aria-autocomplete="list" aria-expanded="false" />' +
     '<button class="add-btn" type="submit" aria-label="Добавить">' + plusIcon('add-plus-ico') + '</button></form>';
-
-  if (quick.length) {
-    html += '<div class="section"><div class="section-head"><span>Быстро добавить</span></div><div class="chips">' +
-      quick.map(function (n) {
-        return '<button class="chip add" data-action="addProduct" data-name="' + esc(n) + '">+ ' + esc(n) + '</button>';
-      }).join('') + '</div></div>';
-  }
 
   if (myIng.length) {
     html += '<div class="section"><div class="section-head"><span>Из моих рецептов</span><span class="count">' + myIng.length + '</span></div><div class="chips">' +
