@@ -637,7 +637,7 @@ html.pwa .app {
 /* День недели — отдельная мягкая карточка, чтобы дни не сливались */
 .day {
   margin-top: 0;
-  padding: 13px 10px 12px;
+  padding: 10px 10px 11px;
   border-radius: 24px;
   background: rgba(var(--tint-rgb), .035);
   border: 1px solid rgba(var(--tint-rgb), .08);
@@ -662,7 +662,50 @@ html.pwa .app {
   border-radius: 1px;
   background: linear-gradient(90deg, rgba(var(--accent-rgb), .3), rgba(var(--accent-rgb), 0));
 }
-.day-label + .meal-label { margin-top: 6px; }
+.day-body > .meal-label:first-child { margin-top: 6px; }
+
+/* Сворачивание дня: шапка-кнопка с количеством блюд и стрелкой */
+.day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 3px 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity .14s;
+}
+.day-head:active { opacity: .7; }
+.day-head .day-label { flex: 1 1 auto; min-width: 0; height: 18px; line-height: 1; margin: 0; }
+.day-sum {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 18px;
+  line-height: 1;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.day-chev {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  transition: transform .2s ease, color .2s;
+}
+.day-chev svg { display: block; width: 16px; height: 16px; }
+.day.open .day-chev { transform: rotate(180deg); color: var(--accent-ink); }
+.day-head + .day-body { margin-top: 6px; }
+.day:not(.open) .day-body { display: none; }
+.day:not(.open) { padding-bottom: 10px; }
 
 .meal-label {
   display: flex;
@@ -2363,6 +2406,6 @@ select.field {
     align-items: start;
     margin-top: 20px;
   }
-  .screen .day { margin-top: 0; padding: 16px 14px 14px; }
+  .screen .day { margin-top: 0; padding: 13px 14px; }
   .pick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

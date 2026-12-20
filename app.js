@@ -164,6 +164,7 @@ const DEFAULTS = {
   plan: [],
   planKey: '',
   planWeeks: {},
+  planOpen: null,
   favorites: [],
   dislikes: [],
   checked: {},
@@ -470,6 +471,9 @@ function sanitizeState(s) {
   out.plan = normalizePlan(s.plan);
   out.planKey = (typeof s.planKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.planKey)) ? s.planKey : currentWeekKey();
   out.planWeeks = prunePlanWeeks(s.planWeeks, currentWeekKey());
+  out.planOpen = Array.isArray(s.planOpen)
+    ? s.planOpen.filter(function (n, i, a) { return typeof n === 'number' && Math.floor(n) === n && n >= 0 && n < DAYS && a.indexOf(n) === i; }).sort(function (a, b) { return a - b; })
+    : null;
   ensurePlanWeek(out);
   ['products', 'excluded', 'favorites', 'dislikes'].forEach(function (k) {
     if (!Array.isArray(out[k])) out[k] = [];
@@ -3773,6 +3777,19 @@ function viewProducts() {
   return html;
 }
 
+/* Сегодняшний день недели: 0 — понедельник, 6 — воскресенье */
+function todayDayIndex() {
+  return (new Date().getDay() + 6) % 7;
+}
+
+/* Какие дни недели развёрнуты: пока пользователь не настраивал — только сегодняшний */
+function planOpenDays() {
+  if (Array.isArray(state.planOpen)) {
+    return state.planOpen.filter(function (n) { return typeof n === 'number' && n >= 0 && n < DAYS; });
+  }
+  return [todayDayIndex()];
+}
+
 function planWeekTabsHtml(selected) {
   const cur = state.planKey || currentWeekKey();
   const past = Object.keys(state.planWeeks || {})
@@ -3852,14 +3869,17 @@ function viewPlan() {
     '<div class="bar"><i style="width:' + Math.min(100, filled / totalSlots * 100) + '%"></i></div>' +
     '<div class="banner-note">' + note + '</div></div>';
 
+  const openDays = planOpenDays();
+  const dayChev = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   html += '<div class="days">';
   state.plan.forEach(function (day, i) {
-    html += '<div class="day"><div class="day-label">' + esc(dayName(i)) + '</div>';
+    const open = openDays.indexOf(i) !== -1;
     const dayIds = [];
+    let body = '';
     MEAL_SLOTS.forEach(function (m) {
       const ids = sortIdsByCourse(slotIds(i, m.key));
       ids.forEach(function (id) { dayIds.push(id); });
-      html += '<div class="meal-label">' + m.label +
+      body += '<div class="meal-label">' + m.label +
         (ids.length > 1 ? '<span class="meal-count">' + ids.length + '</span>' : '') + '</div>';
       if (ids.length) {
         let cards = '';
@@ -3871,20 +3891,20 @@ function viewPlan() {
           cards += dishCard(r, { badge: badge, target: { day: i, meal: m.key } });
         });
         if (cards) {
-          html += '<div class="meal-dishes">' + cards +
+          body += '<div class="meal-dishes">' + cards +
             '<button class="add-more" data-action="pick" data-day="' + i + '" data-meal="' + m.key + '">' +
             plusIcon('add-more-ico') + 'Добавить ещё</button></div>';
         } else {
-          html += slotButton(i, m);
+          body += slotButton(i, m);
         }
       } else {
-        html += slotButton(i, m);
+        body += slotButton(i, m);
       }
     });
 
     const dayShop = shopItemsFor(dayIds).filter(function (it) { return !isShopRemoved(it.name); });
     if (dayShop.length) {
-      html += '<div class="day-shop">' +
+      body += '<div class="day-shop">' +
         '<div class="day-shop-head">' + uiIcon('shop', 'day-shop-ico') +
         '<span>Докупить на этот день</span></div>' +
         '<div class="day-shop-list">' +
@@ -3898,7 +3918,15 @@ function viewPlan() {
         '</div></div>';
     }
 
-    html += '</div>';
+    const dishCnt = dayIds.filter(function (id) { return !!byId(id); }).length;
+    html += '<div class="day' + (open ? ' open' : '') + '">' +
+      '<button class="day-head" type="button" data-action="toggleDay" data-day="' + i + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+      '<span class="day-label">' + esc(dayName(i)) + '</span>' +
+      '<span class="day-sum">' + (dishCnt ? dishCnt + ' ' + plural(dishCnt, 'блюдо', 'блюда', 'блюд') : 'пусто') + '</span>' +
+      '<span class="day-chev" aria-hidden="true">' + dayChev + '</span>' +
+      '</button>' +
+      '<div class="day-body">' + body + '</div>' +
+      '</div>';
   });
   html += '</div>';
 
@@ -4936,6 +4964,20 @@ document.addEventListener('click', function (e) {
     render();
     const sc = $('#screen');
     if (sc) sc.scrollTop = 0;
+  } else if (a === 'toggleDay') {
+    const di = Number(el.dataset.day);
+    if (Number.isInteger(di) && di >= 0 && di < DAYS) {
+      const open = planOpenDays().slice();
+      const pos = open.indexOf(di);
+      if (pos === -1) open.push(di); else open.splice(pos, 1);
+      open.sort(function (x, y) { return x - y; });
+      state.planOpen = open;
+      save();
+      const sc = $('#screen');
+      const top = sc ? sc.scrollTop : 0;
+      render();
+      if (sc) sc.scrollTop = top;
+    }
   } else if (a === 'openMenu') {
     setTab('plan');
   } else if (a === 'addProduct') {
