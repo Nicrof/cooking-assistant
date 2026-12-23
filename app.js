@@ -858,18 +858,34 @@ function pickerDishes(mealKey) {
   return { ready: ready, almost: almost, all: scored };
 }
 
+function cleanPlanSlot(ids) {
+  return (ids || []).filter(function (id) {
+    const r = byId(id);
+    /* пока дополнительные пачки рецептов не догрузились, незнакомый id не удаляем */
+    if (!r) return packsPending();
+    if (state.dislikes.indexOf(r.id) !== -1) return false;
+    return !r.ing.some(function (i) { return isExcluded(i.n); });
+  });
+}
+
 function cleanPlan() {
   state.plan.forEach(function (d, day) {
     MEAL_SLOTS.forEach(function (m) {
-      const kept = slotIds(day, m.key).filter(function (id) {
-        const r = byId(id);
-        /* пока дополнительные пачки рецептов не догрузились, незнакомый id не удаляем */
-        if (!r) return packsPending();
-        if (state.dislikes.indexOf(r.id) !== -1) return false;
-        return !r.ing.some(function (i) { return isExcluded(i.n); });
-      });
-      setSlotIds(day, m.key, kept);
+      setSlotIds(day, m.key, cleanPlanSlot(slotIds(day, m.key)));
     });
+  });
+  /* то же для прошлых недель: удалённые из базы рецепты не должны висеть в истории */
+  Object.keys(state.planWeeks || {}).forEach(function (k) {
+    const w = normalizePlan(state.planWeeks[k]);
+    let n = 0;
+    w.forEach(function (d) {
+      MEAL_SLOTS.forEach(function (m) {
+        d[m.key] = cleanPlanSlot(d[m.key]);
+        n += d[m.key].length;
+      });
+    });
+    if (n) state.planWeeks[k] = w;
+    else delete state.planWeeks[k];
   });
 }
 
@@ -5628,6 +5644,8 @@ if (window.visualViewport) {
 /* ---------- дополнительные рецепты: грузим пачками после запуска ----------
    Базовые рецепты лежат в data.js, остальные — в recipes/pack-XX.js.
    Телефон сначала показывает приложение, а пачки догружаются в фоне. */
+/* версия пачек — меняйте вместе с ?v= в index.html, чтобы телефон не взял старые пачки из кэша */
+const RECIPE_PACKS_VERSION = '26';
 const RECIPE_PACKS = [
   /* топ-100 с Gastronom.ru — в первую очередь */
   'recipes/pack-13.js',
@@ -5678,12 +5696,15 @@ function loadRecipePacks() {
     if (i >= RECIPE_PACKS.length) {
       recipePacksLoading = false;
       recipePacksLeft = 0;
+      /* все пачки загружены: убираем из меню и истории блюда, которых больше нет в базе */
+      cleanPlan();
+      save();
       refreshAfterPacks();
       return;
     }
     recipePacksLeft = RECIPE_PACKS.length - i;
     const s = document.createElement('script');
-    s.src = RECIPE_PACKS[i++];
+    s.src = RECIPE_PACKS[i++] + '?v=' + RECIPE_PACKS_VERSION;
     s.async = true;
     s.onload = function () { refreshAfterPacks(); setTimeout(next, 20); };
     s.onerror = function () { setTimeout(next, 20); };
