@@ -18,7 +18,7 @@
   <title>Р§С‚Рѕ РїСЂРёРіРѕС‚РѕРІРёС‚СЊ</title>
   <script>try{if(localStorage.getItem('recipeApp.theme.v1')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
   <script>try{var mm=window.matchMedia;if(navigator.standalone===true||(mm&&(mm('(display-mode: standalone)').matches||mm('(display-mode: fullscreen)').matches||mm('(display-mode: minimal-ui)').matches)))document.documentElement.classList.add('pwa');}catch(e){}</script>
-  <link rel="stylesheet" href="styles.css?v=26">
+  <link rel="stylesheet" href="styles.css?v=27">
 </head>
 <body>
   <div class="app">
@@ -36,9 +36,12 @@
   </div>
 
   <div class="modal" id="modal" hidden></div>
+  <div class="modal photo-layer" id="photoLayer" hidden></div>
+  <input type="file" id="photoInputCamera" class="photo-file-input" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
+  <input type="file" id="photoInputGallery" class="photo-file-input" accept="image/*" tabindex="-1" aria-hidden="true">
   <div class="toast" id="toast"></div>
 
-  <script src="data.js?v=26"></script>
-  <script src="app.js?v=26"></script>
+  <script src="data.js?v=27"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>

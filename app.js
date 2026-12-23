@@ -301,6 +301,23 @@ function myRecipeEmoji(cat) {
   return map[cat] || '📖';
 }
 
+/* Фото своего рецепта: сжатый JPEG в виде data URL — так оно сохраняется
+   на устройстве и уезжает в облако/семью вместе с рецептом. */
+const RECIPE_PHOTO_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+const RECIPE_PHOTO_MAX_LEN = 420000;
+
+function cleanRecipePhoto(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (!s || s.length > RECIPE_PHOTO_MAX_LEN) return '';
+  return RECIPE_PHOTO_RE.test(s) ? s : '';
+}
+
+function recipePhotoOf(r) {
+  if (!r || !r.photo) return '';
+  return cleanRecipePhoto(r.photo);
+}
+
 function cleanMyRecipes(v) {
   if (!Array.isArray(v)) return [];
   const out = [];
@@ -332,6 +349,7 @@ function cleanMyRecipes(v) {
       id: id,
       title: x.title.trim().slice(0, 80),
       emoji: (typeof x.emoji === 'string' && x.emoji.trim()) ? x.emoji.trim().slice(0, 8) : myRecipeEmoji(cat),
+      photo: cleanRecipePhoto(x.photo),
       cat: cat,
       time: time,
       servings: 0,
@@ -638,7 +656,9 @@ function save() {
         scheduleUserSync(600);
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    if (isQuotaErr(e)) notifyStorageFull();
+  }
 }
 
 /* ---------- утилиты ---------- */
@@ -1485,6 +1505,56 @@ function saveSpacePref() {
   try { localStorage.setItem(SPACE_KEY, space === 'family' ? 'family' : 'my'); } catch (e) {}
 }
 
+/* ---------- компактные подписи для синхронизации ----------
+   Слепки нужны только чтобы понять «изменилось ли». Раньше туда клали полный
+   JSON раздела, и фото рецептов (сотни КБ каждое) дублировались в localStorage.
+   Теперь храним короткий хеш: длина + две контрольные суммы. */
+function stateSig(v) {
+  let s;
+  try { s = JSON.stringify(v); } catch (e) { return ''; }
+  if (typeof s !== 'string') return '';
+  let h1 = 2166136261;
+  let h2 = 5381;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 16777619);
+    h2 = (Math.imul(h2, 33) + c) | 0;
+  }
+  return '~' + s.length.toString(36) + ':' + (h1 >>> 0).toString(36) + ':' + (h2 >>> 0).toString(36);
+}
+
+/* Подпись из старого слепка (полный JSON) без потери смысла */
+function snapSigOf(stored) {
+  if (typeof stored !== 'string' || !stored) return '';
+  if (stored.charAt(0) === '~') return stored;
+  try { return stateSig(JSON.parse(stored)); } catch (e) { return ''; }
+}
+
+function normalSnapMap(v) {
+  const out = {};
+  if (!v || typeof v !== 'object') return out;
+  Object.keys(v).forEach(function (k) { out[k] = snapSigOf(v[k]); });
+  return out;
+}
+
+function isQuotaErr(e) {
+  if (!e) return false;
+  const name = String(e.name || '');
+  const msg = String(e.message || '');
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 || e.code === 1014 || /quota/i.test(name + ' ' + msg);
+}
+
+let storageFullToastAt = 0;
+
+function notifyStorageFull() {
+  const now = Date.now();
+  if (now - storageFullToastAt < 4000) return;
+  storageFullToastAt = now;
+  if (typeof toast === 'function') toast('Память устройства заполнена: не удалось сохранить. Уберите фото у части рецептов.');
+}
+
 function loadFamily() {
   try {
     const raw = localStorage.getItem(FAM_KEY);
@@ -1495,7 +1565,7 @@ function loadFamily() {
     f.info.code = String(f.info.code);
     f.state = sanitizeState(f.state);
     f.base = (f.base && typeof f.base === 'object') ? f.base : {};
-    f.snap = (f.snap && typeof f.snap === 'object') ? f.snap : {};
+    f.snap = normalSnapMap(f.snap);
     f.dirty = Array.isArray(f.dirty)
       ? f.dirty.filter(function (k) { return SYNC_KEYS.indexOf(k) !== -1; })
       : [];
@@ -1511,10 +1581,14 @@ function loadFamily() {
 
 function persistFamily() {
   try {
-    if (!fam || !fam.info) return;
+    if (!fam || !fam.info) return true;
     if (space === 'family') fam.state = state;
     localStorage.setItem(FAM_KEY, JSON.stringify(fam));
-  } catch (e) {}
+    return true;
+  } catch (e) {
+    if (isQuotaErr(e)) notifyStorageFull();
+    return false;
+  }
 }
 
 /* id пользователя, под которым сейчас идёт работа с семьёй: аккаунт или анонимная сессия */
@@ -1527,7 +1601,7 @@ function markFamilyDirty() {
   if (!fam) return;
   if (!Array.isArray(fam.dirty)) fam.dirty = [];
   SYNC_KEYS.forEach(function (k) {
-    const sig = JSON.stringify(state[k]);
+    const sig = stateSig(state[k]);
     const i = fam.dirty.indexOf(k);
     const changed = fam.snap[k] !== sig;
     if (changed && i === -1) fam.dirty.push(k);
@@ -1789,7 +1863,7 @@ async function syncFamily(opt) {
       keys.forEach(function (k) {
         if (serverTs[k]) myFam.base[k] = serverTs[k];
         if (JSON.stringify(state[k]) === sigs[k]) {
-          myFam.snap[k] = sigs[k];
+          myFam.snap[k] = stateSig(state[k]);
           const i = myFam.dirty.indexOf(k);
           if (i !== -1) myFam.dirty.splice(i, 1);
         }
@@ -1811,7 +1885,7 @@ async function syncFamily(opt) {
       if (myFam.base[row.key] === row.updated_at) return;
       applyRemoteKey(row.key, row.value);
       myFam.base[row.key] = row.updated_at;
-      myFam.snap[row.key] = JSON.stringify(state[row.key]);
+      myFam.snap[row.key] = stateSig(state[row.key]);
       changed = true;
     });
     /* Мои рецепты объединяются: если локально есть то, чего нет в облаке
@@ -1958,7 +2032,7 @@ function loadUserCloud() {
     const o = JSON.parse(localStorage.getItem(USER_SYNC_KEY) || 'null');
     if (!o || typeof o !== 'object') return { base: {}, snap: {}, dirty: [] };
     o.base = (o.base && typeof o.base === 'object') ? o.base : {};
-    o.snap = (o.snap && typeof o.snap === 'object') ? o.snap : {};
+    o.snap = normalSnapMap(o.snap);
     o.dirty = Array.isArray(o.dirty) ? o.dirty.filter(function (k) { return PERSONAL_SYNC_KEYS.indexOf(k) !== -1; }) : [];
     return o;
   } catch (e) {
@@ -1973,7 +2047,7 @@ function persistUserCloud() {
 function markUserDirty() {
   if (!userCloud) return;
   PERSONAL_SYNC_KEYS.forEach(function (k) {
-    const sig = JSON.stringify(myState[k]);
+    const sig = stateSig(myState[k]);
     const i = userCloud.dirty.indexOf(k);
     const changed = userCloud.snap[k] !== sig;
     if (changed && i === -1) userCloud.dirty.push(k);
@@ -2184,7 +2258,7 @@ async function syncUser(opt) {
       keys.forEach(function (k) {
         if (serverTs[k]) userCloud.base[k] = serverTs[k];
         if (JSON.stringify(myState[k]) === sigs[k]) {
-          userCloud.snap[k] = sigs[k];
+          userCloud.snap[k] = stateSig(myState[k]);
           const i = userCloud.dirty.indexOf(k);
           if (i !== -1) userCloud.dirty.splice(i, 1);
         }
@@ -2206,7 +2280,7 @@ async function syncUser(opt) {
       if (userCloud.base[row.key] === row.updated_at) return;
       applyPersonalKey(row.key, row.value);
       userCloud.base[row.key] = row.updated_at;
-      userCloud.snap[row.key] = JSON.stringify(myState[row.key]);
+      userCloud.snap[row.key] = stateSig(myState[row.key]);
       changed = true;
     });
     /* Мои рецепты: если после объединения локальный набор разошёлся с облачным — отправим его */
@@ -2284,7 +2358,7 @@ async function afterUserAuth() {
       if (row) {
         applyPersonalKey(k, row.value);
         userCloud.base[k] = row.updated_at;
-        userCloud.snap[k] = JSON.stringify(myState[k]);
+        userCloud.snap[k] = stateSig(myState[k]);
         if (k === 'myRecipes' || k === 'myRecipesRemoved') {
           const remoteClean = k === 'myRecipes' ? cleanMyRecipes(row.value) : cleanRecipeTombstones(row.value);
           if (JSON.stringify(myState[k]) !== JSON.stringify(remoteClean) && userCloud.dirty.indexOf(k) === -1) {
@@ -2387,7 +2461,7 @@ async function reconcileFamilyWithAccount() {
         if (SYNC_KEYS.indexOf(row.key) === -1) return;
         applyRemoteKey(row.key, row.value, fstate);
         base[row.key] = row.updated_at;
-        snap[row.key] = JSON.stringify(fstate[row.key]);
+        snap[row.key] = stateSig(fstate[row.key]);
       });
     }
     const members = [];
@@ -3633,7 +3707,11 @@ const UI_ICONS = {
   user: '<circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 20c.5-3.4 3-5.4 6.6-5.4s6.1 2 6.6 5.4"/>',
   users: '<circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.2 19.4c.5-3.1 2.7-4.9 6-4.9s5.5 1.8 6 4.9"/><path d="M15.2 5.8a3 3 0 0 1 0 5.6M17.4 14.7c1.9.4 3.1 1.9 3.4 4.2"/>',
   sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 2.8v2.1M12 19.1v2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M2.8 12h2.1M19.1 12h2.1M5.5 18.5 7 17M17 7l1.5-1.5"/>',
-  moon: '<path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.2 8.2 0 1 0 20 14.5Z"/>'
+  moon: '<path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.2 8.2 0 1 0 20 14.5Z"/>',
+  camera: '<path d="M4 8.5h3l1.4-2.2h7.2L17 8.5h3a1.6 1.6 0 0 1 1.6 1.6v8.2A1.6 1.6 0 0 1 20 20H4a1.6 1.6 0 0 1-1.6-1.7v-8.2A1.6 1.6 0 0 1 4 8.5Z"/><circle cx="12" cy="14" r="3.5"/>',
+  image: '<rect x="3.2" y="4.5" width="17.6" height="15" rx="2.6"/><circle cx="8.6" cy="9.6" r="1.6"/><path d="m4 17.4 4.8-4.6a1.4 1.4 0 0 1 2 0l5.1 4.9"/><path d="m13.9 14.8 1.8-1.7a1.4 1.4 0 0 1 2 0L20 15.3"/>',
+  check: '<path d="m5 12.6 4.4 4.4L19 6.8"/>',
+  zoom: '<circle cx="10.8" cy="10.8" r="6.2"/><path d="m15.4 15.4 4.6 4.6M10.8 8v5.6M8 10.8h5.6"/>'
 };
 
 function uiIcon(name, cls) {
@@ -3664,6 +3742,14 @@ function emptyState(emoji, title, text, tab, label) {
   '</div>';
 }
 
+/* Плитка блюда: если у своего рецепта есть фото — показываем его вместо эмодзи */
+function dishEmojiHtml(r, cls) {
+  const c = cls || 'dish-emoji';
+  const ph = recipePhotoOf(r);
+  if (ph) return '<div class="' + c + ' has-photo"><img src="' + ph + '" alt=""></div>';
+  return '<div class="' + c + '">' + r.emoji + '</div>';
+}
+
 function dishCard(r, opts) {
   opts = opts || {};
   const tags = [];
@@ -3679,7 +3765,7 @@ function dishCard(r, opts) {
     : '';
 
   return '<button class="dish" data-action="openDish" data-id="' + r.id + '"' + t + '>' +
-    '<div class="dish-emoji">' + r.emoji + '</div>' +
+    dishEmojiHtml(r) +
     '<div class="dish-body">' +
       '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
       '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div>' +
@@ -3696,7 +3782,7 @@ function pickCard(r, opts) {
     ? '<div class="dish-sub' + (opts.warn ? ' warn' : '') + '">' + esc(opts.sub) + '</div>'
     : '';
   return '<button class="dish" data-action="' + (opts.action || 'pickDish') + '" data-id="' + r.id + '">' +
-    '<div class="dish-emoji">' + r.emoji + '</div>' +
+    dishEmojiHtml(r) +
     '<div class="dish-body">' +
       '<div class="dish-row"><h3>' + esc(r.title) + '</h3>' + badge + '</div>' +
       '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div>' +
@@ -4109,8 +4195,240 @@ function ingRowHtml(n, q) {
     '</div>';
 }
 
+/* ---------- фото блюда для своих рецептов ----------
+   «Добавить фото» → окно выбора (камера / галерея) → предпросмотр:
+   ✓ — добавить фото в рецепт, «Заменить» — переснять/выбрать другое, × — закрыть. */
+
+const RECIPE_PHOTO_TARGET_LEN = 130000;
+
+function photoCloseSvg() {
+  return '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+}
+
+function recipePhotoFieldHtml(photo) {
+  const ph = cleanRecipePhoto(photo);
+  if (ph) {
+    return '<div class="photo-edit">' +
+      '<div class="photo-edit-preview"><img src="' + ph + '" alt="Фото блюда"></div>' +
+      '<div class="photo-edit-actions">' +
+        '<button type="button" class="btn btn-sm grow" data-action="pickRecipePhoto">' + uiIcon('camera', 'btn-ico') + ' Заменить фото</button>' +
+        '<button type="button" class="btn btn-sm" data-action="clearRecipePhoto">' + recipeCrossIcon() + ' Убрать</button>' +
+      '</div></div>';
+  }
+  return '<button type="button" class="photo-add" data-action="pickRecipePhoto">' +
+    '<span class="photo-add-ico">' + uiIcon('camera') + '</span>' +
+    '<span class="photo-add-text"><b>Добавить фото</b><small>Сфотографируйте готовое блюдо или выберите из галереи</small></span>' +
+    '<span class="chev">›</span>' +
+  '</button>';
+}
+
+function renderRecipePhotoField() {
+  const box = $('#recPhotoField');
+  const inp = $('#recPhoto');
+  if (box) box.innerHTML = recipePhotoFieldHtml(inp ? inp.value : '');
+}
+
+function clearRecipePhoto() {
+  const inp = $('#recPhoto');
+  if (!inp || !inp.value) return;
+  inp.value = '';
+  renderRecipePhotoField();
+  toast('Фото убрано');
+}
+
+/* Сжатие снимка в JPEG (data URL), чтобы фото не раздувало память и облако */
+function readRecipePhotoFile(file) {
+  return new Promise(function (resolve, reject) {
+    if (!file || (file.type && !/^image\//i.test(file.type))) { reject(new Error('type')); return; }
+    const reader = new FileReader();
+    reader.onerror = function () { reject(new Error('read')); };
+    reader.onload = function () {
+      const img = new Image();
+      img.onerror = function () { reject(new Error('decode')); };
+      img.onload = function () {
+        try {
+          const sw = img.naturalWidth || img.width;
+          const sh = img.naturalHeight || img.height;
+          if (!sw || !sh) { reject(new Error('size')); return; }
+          let maxSide = 1200;
+          let q = 0.76;
+          let out = '';
+          for (let attempt = 0; attempt < 9; attempt++) {
+            const k = Math.min(1, maxSide / Math.max(sw, sh));
+            const w = Math.max(1, Math.round(sw * k));
+            const h = Math.max(1, Math.round(sh * k));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { reject(new Error('canvas')); return; }
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            out = canvas.toDataURL('image/jpeg', q);
+            if (out.length <= RECIPE_PHOTO_TARGET_LEN) break;
+            if (attempt < 3) q = Math.max(0.56, q - 0.07);
+            else { maxSide = Math.max(420, Math.round(maxSide * 0.82)); q = 0.62; }
+          }
+          if (!/^data:image\/jpeg;base64,/.test(out)) { reject(new Error('encode')); return; }
+          if (out.length > RECIPE_PHOTO_MAX_LEN) { reject(new Error('big')); return; }
+          resolve(out);
+        } catch (e) { reject(e); }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/* Слой фото поверх шторки рецепта: выбор источника, предпросмотр или просмотр крупно */
+let photoFlow = null;
+let photoLayerSeq = 0;
+
+function showPhotoLayer(html, viewer) {
+  const layer = $('#photoLayer');
+  if (!layer) return;
+  const seq = ++photoLayerSeq;
+  layer.innerHTML = html;
+  layer.classList.toggle('viewer', !!viewer);
+  layer.hidden = false;
+  requestAnimationFrame(function () {
+    if (seq === photoLayerSeq && layer.innerHTML) layer.classList.add('open');
+  });
+}
+
+function closePhotoLayer() {
+  photoFlow = null;
+  const layer = $('#photoLayer');
+  if (!layer) return;
+  const seq = ++photoLayerSeq;
+  layer.classList.remove('open');
+  setTimeout(function () {
+    if (seq !== photoLayerSeq) return;
+    layer.hidden = true;
+    layer.innerHTML = '';
+    layer.classList.remove('viewer');
+  }, 220);
+}
+
+function photoChooserHtml() {
+  const loading = photoFlow && photoFlow.loading;
+  const body = loading
+    ? '<div class="photo-loading"><span class="spinner"></span>Обрабатываем фото…</div>'
+    : '<button type="button" class="photo-choice" data-action="photoSource" data-source="camera">' +
+        '<span class="photo-choice-ico">' + uiIcon('camera') + '</span>' +
+        '<span class="photo-choice-text"><b>Камера</b><small>Сфотографировать блюдо прямо сейчас</small></span>' +
+        '<span class="chev">›</span></button>' +
+      '<button type="button" class="photo-choice" data-action="photoSource" data-source="gallery">' +
+        '<span class="photo-choice-ico">' + uiIcon('image') + '</span>' +
+        '<span class="photo-choice-text"><b>Галерея</b><small>Выбрать готовое фото из телефона</small></span>' +
+        '<span class="chev">›</span></button>';
+  return '<div class="backdrop" data-action="photoCancel"></div>' +
+    '<div class="sheet photo-sheet">' +
+      '<div class="sheet-grab"></div>' +
+      '<div class="sheet-head"><div class="sheet-emoji">📷</div>' +
+      '<div class="sheet-title"><h2>Добавить фото</h2><div class="dish-meta">Фото увидят все, кому доступен рецепт</div></div>' +
+      '<button type="button" class="x" data-action="photoCancel" aria-label="Закрыть">' + photoCloseSvg() + '</button></div>' +
+      '<div class="sheet-body">' + body + '</div>' +
+    '</div>';
+}
+
+function photoPreviewHtml() {
+  const ph = cleanRecipePhoto(photoFlow && photoFlow.pending);
+  if (!ph) return photoChooserHtml();
+  return '<div class="backdrop" data-action="photoCancel"></div>' +
+    '<div class="sheet photo-sheet photo-preview-sheet">' +
+      '<div class="sheet-grab"></div>' +
+      '<div class="sheet-head"><div class="sheet-emoji">🖼️</div>' +
+      '<div class="sheet-title"><h2>Фото блюда</h2><div class="dish-meta">Так фото будет видно в рецепте</div></div>' +
+      '<button type="button" class="x" data-action="photoCancel" aria-label="Закрыть">' + photoCloseSvg() + '</button></div>' +
+      '<div class="sheet-body"><div class="photo-preview"><img src="' + ph + '" alt="Предпросмотр фото блюда"></div></div>' +
+      '<div class="sheet-foot photo-preview-foot">' +
+        '<button type="button" class="btn photo-x-btn" data-action="photoCancel" aria-label="Закрыть без фото" title="Закрыть без фото">' + photoCloseSvg() + '</button>' +
+        '<button type="button" class="btn grow" data-action="photoRetake">' + uiIcon('camera', 'btn-ico') + ' Заменить</button>' +
+        '<button type="button" class="btn btn-primary grow" data-action="photoApply" aria-label="Добавить фото">' + uiIcon('check', 'btn-ico') + ' Добавить</button>' +
+      '</div>' +
+    '</div>';
+}
+
+function renderPhotoLayer() {
+  if (!photoFlow) return;
+  if (photoFlow.mode === 'preview') showPhotoLayer(photoPreviewHtml(), false);
+  else if (photoFlow.mode === 'chooser') showPhotoLayer(photoChooserHtml(), false);
+}
+
+function openRecipePhotoChooser() {
+  photoFlow = { mode: 'chooser', source: '', pending: '', loading: false, token: 0 };
+  renderPhotoLayer();
+}
+
+function photoChooserPickSource(source) {
+  if (!photoFlow) return;
+  const src = source === 'gallery' ? 'gallery' : 'camera';
+  photoFlow.source = src;
+  photoFlow.loading = false;
+  const inp = src === 'camera' ? $('#photoInputCamera') : $('#photoInputGallery');
+  if (!inp) return;
+  inp.value = '';
+  inp.click();
+}
+
+async function onRecipePhotoInputChange(inp) {
+  if (!photoFlow || !inp) return;
+  const file = inp.files && inp.files[0];
+  if (!file) return;
+  const flow = photoFlow;
+  const token = ++flow.token;
+  flow.loading = true;
+  renderPhotoLayer();
+  try {
+    const dataUrl = await readRecipePhotoFile(file);
+    if (photoFlow !== flow || flow.token !== token) return;
+    flow.loading = false;
+    flow.pending = dataUrl;
+    flow.mode = 'preview';
+    renderPhotoLayer();
+  } catch (err) {
+    if (photoFlow !== flow || flow.token !== token) return;
+    flow.loading = false;
+    renderPhotoLayer();
+    toast('Не удалось открыть фото. Попробуйте выбрать другое.');
+  }
+}
+
+function retakeRecipePhoto() {
+  if (!photoFlow || photoFlow.mode !== 'preview') return;
+  photoChooserPickSource(photoFlow.source === 'gallery' ? 'gallery' : 'camera');
+}
+
+function applyRecipePhoto() {
+  if (!photoFlow || photoFlow.mode !== 'preview') return;
+  const ph = cleanRecipePhoto(photoFlow.pending);
+  if (!ph) return;
+  const inp = $('#recPhoto');
+  if (!inp) { closePhotoLayer(); return; }
+  const had = !!cleanRecipePhoto(inp.value);
+  inp.value = ph;
+  renderRecipePhotoField();
+  closePhotoLayer();
+  toast(had ? 'Фото обновлено' : 'Фото добавлено');
+}
+
+function viewRecipePhoto(id) {
+  const r = byId(id);
+  const ph = recipePhotoOf(r);
+  if (!ph) return;
+  photoFlow = { mode: 'viewer', source: '', pending: '', loading: false, token: 0 };
+  showPhotoLayer('<div class="backdrop" data-action="photoCancel"></div>' +
+    '<div class="photo-viewer-box">' +
+      '<button type="button" class="x photo-viewer-x" data-action="photoCancel" aria-label="Закрыть фото">' + photoCloseSvg() + '</button>' +
+      '<img src="' + ph + '" alt="Фото блюда: ' + esc(r.title) + '">' +
+    '</div>', true);
+}
+
 function openRecipeForm(editId) {
   const editing = editId ? (state.myRecipes || []).filter(function (r) { return r.id === editId; })[0] : null;
+  const existingPhoto = editing ? recipePhotoOf(editing) : '';
   const curCat = editing ? editing.cat : '';
   const catChips = [
     { id: 'Основное', label: 'Второе' },
@@ -4144,6 +4462,10 @@ function openRecipeForm(editId) {
         '<input type="hidden" id="recEditId" value="' + esc(editing ? editing.id : '') + '" />' +
         '<label class="field-label" for="recTitle">Название рецепта</label>' +
         '<input class="field" id="recTitle" type="text" maxlength="80" autocomplete="off" placeholder="Например, Бабушкин борщ" value="' + esc(editing ? editing.title : '') + '" />' +
+
+        '<label class="field-label">Фото блюда <span class="opt-label">— по желанию</span></label>' +
+        '<input type="hidden" id="recPhoto" value="' + esc(existingPhoto) + '" />' +
+        '<div id="recPhotoField" class="photo-field">' + recipePhotoFieldHtml(existingPhoto) + '</div>' +
 
         '<label class="field-label">Категория</label>' +
         '<input type="hidden" id="recCatValue" value="' + esc(curCat) + '" />' +
@@ -4282,6 +4604,9 @@ function saveMyRecipeForm() {
     return;
   }
 
+  const photoEl = $('#recPhoto');
+  const photo = cleanRecipePhoto(photoEl ? photoEl.value : '');
+
   if (editId) {
     const idx = (state.myRecipes || []).findIndex(function (r) { return r.id === editId; });
     if (idx === -1) {
@@ -4294,6 +4619,7 @@ function saveMyRecipeForm() {
     state.myRecipes[idx] = Object.assign({}, prev, {
       title: title,
       emoji: (prev.cat === cat && prev.emoji) ? prev.emoji : myRecipeEmoji(cat),
+      photo: photo,
       cat: cat,
       time: timeRaw ? Math.round(timeNum) : 0,
       meals: ['завтрак', 'обед', 'ужин'],
@@ -4313,6 +4639,7 @@ function saveMyRecipeForm() {
     id: 'my-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
     title: title,
     emoji: myRecipeEmoji(cat),
+    photo: photo,
     cat: cat,
     time: timeRaw ? Math.round(timeNum) : 0,
     servings: 0,
@@ -4367,6 +4694,7 @@ function removeMyRecipe(id) {
 /* ---------- модальное окно ---------- */
 
 function showModal(html) {
+  if (photoFlow) closePhotoLayer();
   const m = $('#modal');
   const seq = ++modalSeq;
   m.innerHTML = html;
@@ -4377,6 +4705,7 @@ function showModal(html) {
 }
 
 function closeModal() {
+  if (photoFlow) closePhotoLayer();
   modalSeq++;
   const m = $('#modal');
   m.classList.remove('open');
@@ -4523,6 +4852,7 @@ function openDish(id, target, fromBad) {
           (targetNames.length ? ' · в приёме уже: ' + esc(targetNames.join(', ')) : '')) + '</div>'
     : '';
 
+  const photo = recipePhotoOf(r);
   const html = '<div class="backdrop" data-action="close"></div><div class="sheet">' +
     '<div class="sheet-grab"></div>' +
     '<div class="sheet-head"><div class="sheet-emoji">' + r.emoji + '</div>' +
@@ -4530,6 +4860,12 @@ function openDish(id, target, fromBad) {
     '<div class="dish-meta">' + esc(recipeMeta(r)) + '</div></div>' +
     '<button class="x" data-action="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 3.2l9.6 9.6M12.8 3.2l-9.6 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>' +
     '<div class="sheet-body">' +
+    (photo
+      ? '<button type="button" class="dish-photo" data-action="viewPhoto" data-id="' + esc(id) + '" aria-label="Открыть фото блюда крупнее">' +
+          '<img src="' + photo + '" alt="Фото блюда: ' + esc(r.title) + '">' +
+          '<span class="dish-photo-hint">' + uiIcon('zoom') + ' увеличить</span>' +
+        '</button>'
+      : '') +
     '<div class="pills"><span class="tag">' + esc(catTag(r.cat)) + '</span>' +
     (r.cuisine ? '<span class="tag">' + esc(r.cuisine) + '</span>' : (r.asian ? '<span class="tag">азия</span>' : '')) +
     (isHalal(r) ? '<span class="tag">халяль</span>' : '') +
@@ -5061,6 +5397,20 @@ document.addEventListener('click', function (e) {
     openRecipeForm();
   } else if (a === 'editRecipe') {
     openRecipeForm(el.dataset.id);
+  } else if (a === 'pickRecipePhoto') {
+    openRecipePhotoChooser();
+  } else if (a === 'clearRecipePhoto') {
+    clearRecipePhoto();
+  } else if (a === 'photoSource') {
+    photoChooserPickSource(el.dataset.source);
+  } else if (a === 'photoApply') {
+    applyRecipePhoto();
+  } else if (a === 'photoRetake') {
+    retakeRecipePhoto();
+  } else if (a === 'photoCancel') {
+    closePhotoLayer();
+  } else if (a === 'viewPhoto') {
+    viewRecipePhoto(el.dataset.id);
   } else if (a === 'recCat') {
     selectRecipeCat(el);
   } else if (a === 'addIngRow') {
@@ -5210,6 +5560,10 @@ document.addEventListener('visibilitychange', function () {
 });
 
 document.addEventListener('change', function (e) {
+  if (e.target && (e.target.id === 'photoInputCamera' || e.target.id === 'photoInputGallery')) {
+    onRecipePhotoInputChange(e.target);
+    return;
+  }
   if (!e.target || e.target.id !== 'aiProvider') return;
   const prov = e.target.value;
   const def = AI_PROVIDERS[prov] || AI_PROVIDERS.gemini;
@@ -5249,7 +5603,8 @@ document.addEventListener('keydown', function (e) {
   }
   if (acKeydown(e)) return;
   if (e.key === 'Escape') {
-    if (openId || !$('#modal').hidden) closeModal();
+    if (photoFlow) closePhotoLayer();
+    else if (openId || !$('#modal').hidden) closeModal();
     else if (picker) closePicker();
   }
 });
